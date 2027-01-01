@@ -1,12 +1,81 @@
+<div align="center">
+
 # Simivo Engine
 
-**Rust 轨道力学、大世界相机与行星地形库，提供 Bevy 接入层。**
+**Fixed-step simulation, orbital mechanics and planetary terrain in Rust. Bevy is optional.**
 
-Simivo 提供可独立使用的计算模块，也可以作为 Bevy 插件接入已有应用。轨道计算使用双精度坐标；进入渲染层时，先减去局部原点，再转成单精度。示例只使用数学构造的轨道与地表，不需要游戏、外部素材或私有仓库。
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
+[![Rust: 1.101+](https://img.shields.io/badge/rust-1.101%2B-orange.svg)](Cargo.toml)
+[![Bevy: Embedded 0.20-dev](https://img.shields.io/badge/bevy-embedded%200.20--dev-232326.svg)](BEVY.md)
 
-## 跑一次行星飞掠
+**English** · [简体中文](docs/i18n/README.zh-Hans.md) · [繁體中文](docs/i18n/README.zh-Hant.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Português (Brasil)](docs/i18n/README.pt-BR.md) · [Русский](docs/i18n/README.ru.md) · [Italiano](docs/i18n/README.it.md) · [العربية](docs/i18n/README.ar.md)
 
-Bevy 引擎源码已经随仓库提供，不需要额外克隆 Bevy 或初始化子模块。准备 Rust 1.101.0 或更新版本，以及 [Bevy 的平台依赖](https://bevy.org/learn/quick-start/getting-started/setup/)。首次构建需要联网下载依赖。
+</div>
+
+[Architecture](docs/ARCHITECTURE.md)
+
+---
+
+## Overview
+
+Simivo is a modular Rust library for double-precision (`f64`) orbital mechanics, camera-relative large-world projection, and cubed-sphere planetary terrain streaming, paired with an optional Bevy integration layer.
+
+- **Precision at planetary scale** — orbits propagate in `f64` (SI units) and rebase against a local origin before converting to `f32` for rendering.
+- **Standalone or Bevy-integrated** — run core simulation crates without a window or GPU, or plug directly into Bevy ECS and assets.
+- **Self-contained repository** — Bevy 0.20.0-dev and `bevy_mikktspace` are embedded directly in `vendor/bevy` (no Git submodules or external Bevy forks). Examples use procedural math only.
+
+| Crate | Purpose |
+| --- | --- |
+| [simivo](src/lib.rs) | Unified entry crate re-exporting modules via feature flags |
+| [simivo-core](crates/core/src/lib.rs) | Fixed ticks, ordered modules, bounded catch-up and manual stepping |
+| [simivo-orbit](crates/orbit/src/lib.rs) | Two-body orbits, Lambert transfers, encounter & SOI entry solvers, burn axes |
+| [simivo-camera](crates/camera/src/lib.rs) | Camera-relative coordinates, projection, frustum clipping, and picking |
+| [simivo-planet](crates/planet/src/lib.rs) | Cubed-sphere quadtree LOD, async mesh streaming, and `Relief` surface sampling |
+| [simivo-bevy](crates/bevy/src/lib.rs) | Bevy ECS/asset integration (`PlanetLodPlugin`), render graph (`RenderHost`), and shared GPU helpers |
+| [simivo-gpu](crates/gpu/src/lib.rs) | Headless `wgpu` device, RGBA8 pixel readback, and pausable GPU pass timings |
+
+## Installation
+
+Requires **Rust 1.101.0+** and [Bevy's platform dependencies](https://bevy.org/learn/quick-start/getting-started/setup/) when using the `bevy` or `render` features. Simivo crates set `publish = false` and are installed via Git.
+
+### Add to `Cargo.toml`
+
+```toml
+[dependencies]
+# Default: core, orbit, camera, planet + embedded Bevy integration (`bevy` feature)
+simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
+
+# Simulation only (no Bevy or wgpu):
+# simivo = { git = "https://github.com/Jimmyyu725/Simivo.git", default-features = false }
+
+# Full rendering integration (Bevy render graph + headless GPU helpers):
+# simivo = { git = "https://github.com/Jimmyyu725/Simivo.git", features = ["render"] }
+```
+
+| Feature | Default | Enables |
+| --- | --- | --- |
+| `bevy` | Yes | `simivo::bevy` (`PlanetLodPlugin` + embedded Bevy runtime re-exports) |
+| `gpu` | No | `simivo::gpu` (headless `wgpu` readback and GPU pass `Clock`) |
+| `render` | No | `bevy` + `gpu` + [render graph adapter](crates/bevy/src/graph.rs) (`RenderHost`) and [shared-device helpers](crates/bevy/src/gpu.rs) |
+
+```rust
+use simivo::core::{Schedule, Tick};
+use std::time::Duration;
+
+fn main() {
+    let mut distance = 0;
+    let mut sim = Schedule::new(Duration::from_millis(10), 4).unwrap();
+    sim.add_module(|d: &mut i32, _: Tick| *d += 3);
+    let frame = sim.advance(&mut distance, Duration::from_millis(25)).unwrap();
+    assert_eq!((distance, frame.ticks, frame.remainder.as_millis()), (6, 2, 5));
+}
+```
+
+> If your app also depends on `bevy` directly, point both `simivo` and `bevy` to this repository (with the same `rev`). See the [Embedded Bevy Guide](BEVY.md) for host setup, plugin integration, and third-party notices.
+
+### Quick Start
+
+Clone the repository and run the headless planetary flyby example:
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
@@ -14,64 +83,22 @@ cd Simivo
 cargo run --locked -p simivo-bevy --example flyby
 ```
 
-[示例](crates/bevy/examples/flyby.rs)不开窗口，沿同一条椭圆轨道采样五次。相机到星球中心的距离从 16 倍半径缩短到 1.1 倍，再返回远点。每行输出距离、可见网格数、最高细分级别和缓存量。近地时应看到更高的细分级别；异步加载可能使缓存量略有不同。
+Other examples: [`embedded`](examples/embedded.rs) (`cargo run --locked --example embedded`) and [`speed`](crates/orbit/examples/speed.rs) (`cargo run --locked --release -p simivo-orbit --example speed`).
 
-## 选择模块
-
-| 包 | 用途 |
-| --- | --- |
-| [simivo](src/lib.rs) | 统一入口，按功能开关引入下面的模块 |
-| [simivo-orbit](crates/orbit/src/lib.rs) | 二体轨道传播、Lambert 转移、相遇与进入范围求解 |
-| [simivo-camera](crates/camera/src/lib.rs) | 相机相对坐标、投影、裁剪与拾取 |
-| [simivo-planet](crates/planet/src/lib.rs) | 立方球四叉树、网格流送、地表采样和山影调度 |
-| [simivo-bevy](crates/bevy/src/lib.rs) | 将相机、地形网格与可见实体接入 Bevy ECS 和资产系统 |
-| [simivo-gpu](crates/gpu/src/lib.rs) | wgpu 离屏设备、像素读回和可暂停的 GPU 分阶段计时 |
-
-在应用的 `Cargo.toml` 中选择一个入口。例如，使用轨道、相机和地形计算，不编译 Bevy 或 wgpu：
-
-```toml
-[dependencies]
-simivo = { git = "https://github.com/Jimmyyu725/Simivo.git", default-features = false }
-```
-
-```rust
-use simivo::orbit::eccentric_anomaly;
-
-let mean = 1.25;
-assert!((eccentric_anomaly(mean, 0.0) - mean).abs() < 1e-12);
-```
-
-默认功能 `bevy` 提供 `simivo::bevy`。启用 `gpu` 可使用 `simivo::gpu`；启用 `render` 会同时启用这两项，并提供 [Bevy 渲染图适配器](crates/bevy/src/graph.rs)和[设备共享接口](crates/bevy/src/gpu.rs)。
-
-## 接入 Bevy
-
-Simivo 0.1 内置 Bevy 0.20.0-dev 和网格切线模块，图形接口使用 wgpu 31。默认只构建启用的组件。要试用 ECS 驱动的四分之一周期轨道更新，可以运行 `cargo run --locked --example embedded`；[该示例](examples/embedded.rs)只从 `simivo` 导入类型。
-
-**迁移旧项目**：如果宿主另外依赖 Bevy，请将其来源也切换到同一份 Simivo 仓库，不再指向旧 Bevy Fork。具体配置、上游版本和许可见 [内置 Bevy 说明](BEVY.md)。
-
-1. 在任务池、资产和网格插件之后添加 `PlanetLodPlugin`，传入 `Globe`、实现 `Relief` 的地表和工作线程池。见[最小配置](crates/bevy/examples/support/mod.rs)。
-2. 在 `PlanetStreaming` 前更新 `PlanetView`。位置以米计，星球北极指向 +Z，Bevy 相机朝局部 −Z。用 `PlanetView::from_view` 传入相机、局部原点和预测位移。
-3. 在该系统之后为 `PlanetTile` 实体添加自己的材质。零尺寸视口暂停更新，移除 `PlanetView` 会回收可见实体。目前插件面向一颗星球、一个视点。
-4. 已有 GPU 设备的宿主可以用 `RenderHost` 组织准备、绘制、合成和提交回调。宿主保留窗口与最终呈现的控制权。像素读回会阻塞，应限于离线采集。
-
-## 验证
+To run workspace checks and tests:
 
 ```sh
+python3 tools/check_docs.py
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
 cargo test --locked --workspace --all-targets --all-features
 cargo test --locked --workspace --all-features --doc
 ```
 
-[轨道参考数据](crates/orbit/tests/truth.txt)由[独立的高精度求解器](crates/orbit/tests/truth.py)生成。下列额外测试需要真实可用的图形适配器：
+GPU-backed tests (`readback`, `device`, `graph`) and embedded Bevy verification are documented in [BEVY.md](BEVY.md#updating-and-verification).
 
-```sh
-cargo test --locked -p simivo-gpu --test readback -- --ignored --nocapture
-cargo test --locked -p simivo-bevy --features render --test device --test graph -- --ignored --nocapture
-```
+## License & Provenance
 
-## 来源和许可
+Originated from the open-source [Farlamp Engine](https://github.com/Jimmyyu725/bevy/tree/32fe022b3ab28bb0a70c87ae51c6d1cd21e7d001/farlamp) and maintained as a standalone engine workspace (engine, examples, and tests only—no game or game assets).
 
-Simivo 源自已开源的 [Farlamp Engine](https://github.com/Jimmyyu725/bevy/tree/32fe022b3ab28bb0a70c87ae51c6d1cd21e7d001/farlamp)，现为独立 Rust 工作区。只发布引擎、示例和测试，不包含游戏及其资源。
-
-引擎代码按 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 双重许可发布，使用者可任选其一。[内置引擎和第三方组件](BEVY.md#许可和署名)遵循各自的许可。Simivo 自有包均设置 `publish = false`，当前通过 Git 分发。
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. Embedded Bevy and third-party components follow their [respective licenses](BEVY.md#licenses-and-attributions).
