@@ -55,24 +55,38 @@ fn place(p: &mut Position, actor: &Resident, cars: &[u32], tick: u64, hub: Optio
 
 type ReadActors = QueryState<(&'static Position, &'static Resident)>;
 
+fn single_table<'w>(read: &mut ReadActors, world: &'w World, size: usize) -> Option<(&'w [Position], &'w [Resident])> {
+    let mut tables = read.contiguous_iter(world).ok()?;
+    let table = tables.next()?;
+    (table.0.len() == size && tables.next().is_none()).then_some(table)
+}
+
+fn ids_match_rows(actors: &[Resident]) -> bool {
+    actors.iter().enumerate().all(|(row, actor)| actor.id == row)
+}
+
 pub struct Population {
     world: World,
     batch: BatchUpdate<Position, Resident>,
     read: ReadActors,
+    export_by_row: bool,
     pub points: Vec<Point>,
 }
 
 impl Population {
-    pub fn new(size: usize, seed: u32, parallel: bool) -> Result<Self, String> {
+    pub fn new(size: usize, seed: u32, pool: Option<Arc<rayon::ThreadPool>>) -> Self {
         let mut world = World::new();
         assert_eq!(world.spawn_batch((0..size).map(|id| spawn(id, seed))).count(), size);
         let mut batch = BatchUpdate::new(&mut world);
-        if parallel && size >= 32_768 {
-            let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().map_err(|e| e.to_string())?;
-            batch = batch.with_pool(Arc::new(pool), NonZeroUsize::new(16_384).unwrap());
+        let parallel = pool.is_some();
+        if let Some(pool) = pool {
+            batch = batch.with_pool(pool, NonZeroUsize::new(16_384).unwrap());
         }
-        let read = world.query();
-        Ok(Self { world, batch, read, points: vec![Point::default(); size] })
+        let mut read = world.query();
+        // Check actual table rows, not spawn or worker order. The private world
+        // never changes structure after setup and place writes only Position.
+        let export_by_row = parallel && single_table(&mut read, &world, size).is_some_and(|(_, a)| ids_match_rows(a));
+        Self { world, batch, read, export_by_row, points: vec![Point::default(); size] }
     }
 
     pub fn step(&mut self, tick: u64, nodes: &[u32]) {
@@ -84,8 +98,17 @@ impl Population {
         self.world.clear_trackers();
         let counts = self.batch.for_each(&mut self.world, |pos, actor| place(pos, actor, nodes, tick, hub));
         assert_eq!(counts.serial + counts.parallel, self.points.len());
-        for (pos, actor) in self.read.iter(&self.world) {
-            self.points[actor.id] = pos.0;
+        if self.export_by_row
+            && let Some((positions, actors)) = single_table(&mut self.read, &self.world, self.points.len())
+        {
+            debug_assert!(ids_match_rows(actors));
+            for (point, pos) in self.points.iter_mut().zip(positions) {
+                *point = pos.0;
+            }
+        } else {
+            for (pos, actor) in self.read.iter(&self.world) {
+                self.points[actor.id] = pos.0;
+            }
         }
     }
 
@@ -107,8 +130,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn row_export_matches_id_scatter_across_chunks_and_hub_changes() {
+        for (size, cars) in [(4096, 410), (32_771, 16_385)] {
+            let mut nodes: Vec<_> = (0_u32..cars).map(|id| id % 10_000).collect();
+            let mut baseline = Population::new(size, 100, None);
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+            let mut parallel = Population::new(size, 100, Some(Arc::new(pool)));
+            assert!(!baseline.export_by_row);
+            assert!(parallel.export_by_row);
+            for tick in [1, 120, 121, 180, 181, 240, 241, 300, 301] {
+                nodes.rotate_left(1);
+                baseline.step(tick, &nodes);
+                parallel.step(tick, &nodes);
+                assert_eq!(parallel.points, baseline.points, "size={size}, tick={tick}");
+                parallel.verify(&nodes);
+            }
+        }
+    }
+
+    #[test]
+    fn row_export_rejects_permuted_ids() {
+        let actors = [0, 2, 1, 3].map(|id| spawn(id, 100).1);
+        assert!(!ids_match_rows(&actors));
+    }
+
+    #[test]
     fn crowd_migrates_and_returns_to_the_original_neighborhood() {
-        let mut pop = Population::new(4096, 100, false).unwrap();
+        let mut pop = Population::new(4096, 100, None);
         let mut start = None;
         for tick in 1..=300 {
             pop.step(tick, &[9001]);

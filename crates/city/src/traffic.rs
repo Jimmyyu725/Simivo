@@ -1,6 +1,8 @@
 //! Persistent, source-metered traffic on the bidirectional city grid.
 
+use rayon::prelude::*;
 use simivo::spatial::{Road, RoadNetwork, RouteTree};
+use std::sync::Arc;
 
 const SIDE: u32 = 100;
 const NODES: usize = (SIDE * SIDE) as usize;
@@ -28,6 +30,7 @@ pub struct Stats {
 
 // Intrusive queues keep storage bounded even if a crowd visits every node.
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 struct Queue {
     first: u32,
     last: u32,
@@ -36,6 +39,7 @@ struct Queue {
 
 const EMPTY: Queue = Queue { first: NONE, last: NONE, len: 0 };
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 struct Car {
     next: u32,
     goal: u8,
@@ -48,6 +52,8 @@ pub struct Traffic {
     queues: Vec<Queue>,
     transfers: Vec<(u32, u32)>,
     trees: Vec<RouteTree>,
+    pool: Option<Arc<rayon::ThreadPool>>,
+    roads: Vec<Road>,
     cost_digest: u64,
 }
 
@@ -69,6 +75,8 @@ impl Traffic {
             queues: vec![EMPTY; NODES],
             transfers: Vec::with_capacity(vehicles),
             trees: Vec::new(),
+            pool: None,
+            roads: Vec::new(),
             cost_digest: 0,
         };
         let mut state = seed;
@@ -79,6 +87,11 @@ impl Traffic {
             traffic.enqueue(id, node);
         }
         traffic
+    }
+
+    /// Use the caller's pool for route searches and retain road scratch between rebuilds.
+    pub fn set_pool(&mut self, pool: Arc<rayon::ThreadPool>) {
+        self.pool = Some(pool);
     }
 
     pub fn nodes(&self) -> &[u32] {
@@ -100,7 +113,10 @@ impl Traffic {
 
     fn rebuild(&mut self, hubs: [u32; 4], density: &[u32]) -> Vec<RouteTree> {
         // Each directed edge pays the entry cost of its downstream junction.
-        let mut roads = Vec::with_capacity(4 * NODES);
+        let mut local = Vec::new();
+        let roads = if self.pool.is_some() { &mut self.roads } else { &mut local };
+        roads.clear();
+        roads.reserve(4 * NODES);
         self.cost_digest = 0xcbf2_9ce4_8422_2325;
         for (i, (&people, queue)) in density.iter().zip(&self.queues).enumerate() {
             let to = i as u32;
@@ -119,9 +135,15 @@ impl Traffic {
                 roads.push(Road::new(to + SIDE, to, cost));
             }
         }
-        let grid = RoadNetwork::new(NODES as u32, &roads).expect("valid grid");
-        let trees = hubs.map(|hub| grid.routes_to(hub).expect("valid hub"));
-        std::mem::replace(&mut self.trees, trees.into())
+        let grid = RoadNetwork::new(NODES as u32, roads).expect("valid grid");
+        let build = |hub| grid.routes_to(hub).expect("valid hub");
+        let trees = if let Some(pool) = &self.pool {
+            // Indexed collection keeps goal slots stable regardless of completion order.
+            pool.install(|| hubs.into_par_iter().map(build).collect())
+        } else {
+            hubs.map(build).into()
+        };
+        std::mem::replace(&mut self.trees, trees)
     }
 
     fn dispatch(&mut self, phase: usize, changed: bool) {
@@ -310,6 +332,43 @@ mod tests {
         let stats = traffic.tick(31, &density);
         assert_eq!(traffic.nodes(), &[130]);
         assert_eq!((stats.trees, stats.lookups, stats.rerouted), (4, 2, 1));
+    }
+
+    #[test]
+    fn pooled_rebuilds_match_serial_routes_and_fifos_across_a_cycle() {
+        let mut serial = Traffic::new(6, 1);
+        let mut pooled = Traffic::new(6, 1);
+        pooled.set_pool(Arc::new(rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap()));
+        for traffic in [&mut serial, &mut pooled] {
+            traffic.queues.fill(EMPTY);
+            for id in [5, 0, 4, 1, 3, 2] {
+                traffic.cars[id as usize].goal = 1;
+                traffic.enqueue(id, 0);
+            }
+        }
+        let mut density = vec![0; NODES];
+        for tick in 1..=301 {
+            // Divert the leading pair at the first same-goal rebuild.
+            density[31] = if tick == 31 { 100 } else { 0 };
+            let stats = serial.tick(tick, &density);
+            assert_eq!(pooled.tick(tick, &density), stats, "tick {tick}");
+            if tick == 31 {
+                assert!(stats.rerouted > 0);
+            }
+            assert_eq!(pooled.digest(), serial.digest(), "tick {tick}");
+            assert_eq!(pooled.nodes(), serial.nodes(), "tick {tick}");
+            assert_eq!(pooled.queues, serial.queues, "tick {tick}");
+            assert_eq!(pooled.cars, serial.cars, "tick {tick}");
+            if stats.trees != 0 {
+                assert_eq!(stats.trees, 4);
+                for (actual, expected) in pooled.trees.iter().zip(&serial.trees) {
+                    assert_eq!(actual.destination(), expected.destination());
+                    for from in 0..NODES as u32 {
+                        assert_eq!(actual.route_from(from), expected.route_from(from), "tick {tick}, node {from}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

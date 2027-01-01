@@ -134,7 +134,7 @@ impl<'a> Display<'a> {
         if pixels.len() != self.reference.len() * 4 {
             return Err(format!("unexpected readback size: {} bytes", pixels.len()));
         }
-        for (i, (got, want)) in pixels.chunks_exact(4).zip(&self.reference).enumerate() {
+        for (i, (got, want)) in pixels.as_chunks::<4>().0.iter().zip(&self.reference).enumerate() {
             if got != want {
                 let x = i % SIZE[0] as usize;
                 let y = i / SIZE[0] as usize;

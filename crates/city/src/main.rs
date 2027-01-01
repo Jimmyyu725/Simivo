@@ -43,10 +43,23 @@ struct City {
 
 impl City {
     fn new(entities: usize, vehicles: usize, mode: &str) -> Result<Self, String> {
+        let mut traffic = Traffic::new(vehicles, SEED);
+        let pool = if matches!(mode, "parallel" | "indexed" | "optimized") {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().map_err(|e| e.to_string())?;
+            Some(std::sync::Arc::new(pool))
+        } else {
+            None
+        };
+        let space = if mode == "optimized" {
+            traffic.set_pool(pool.as_ref().unwrap().clone());
+            Space::adaptive(entities, vehicles)
+        } else {
+            Space::new(entities, vehicles, mode == "indexed")
+        };
         Ok(Self {
-            population: Population::new(entities, SEED, matches!(mode, "parallel" | "indexed"))?,
-            traffic: Traffic::new(vehicles, SEED),
-            space: Space::new(entities, vehicles, mode == "indexed"),
+            population: Population::new(entities, SEED, pool),
+            traffic,
+            space,
             vehicles,
             sample: Sample::default(),
         })
@@ -102,7 +115,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if !(4..=5).contains(&args.len()) {
         return Err(
-            "usage: simivo-city small|medium|large baseline|parallel|indexed|packed CYCLES NEW.csv [MIN_WALL_SECONDS]"
+            "usage: simivo-city small|medium|large baseline|parallel|indexed|packed|optimized CYCLES NEW.csv [MIN_WALL_SECONDS]"
                 .into(),
         );
     }
@@ -118,7 +131,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if cycles == 0
         || cycles > 10000
         || seconds > 86400
-        || !matches!(mode, "baseline" | "parallel" | "indexed" | "packed")
+        || !matches!(mode, "baseline" | "parallel" | "indexed" | "packed" | "optimized")
     {
         return Err("invalid mode, cycle count or duration".into());
     }
@@ -128,7 +141,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let gpu = Headless::new()?;
     let info = gpu.device.adapter_info();
     eprintln!("device={} backend={:?} kind={:?} size={:?}", info.name, info.backend, info.device_type, display::SIZE);
-    let mut display = Display::new(&gpu, entities, vehicles, mode == "packed")?;
+    let mut display = Display::new(&gpu, entities, vehicles, matches!(mode, "packed" | "optimized"))?;
     let mut city = City::new(entities, vehicles, mode)?;
     let mut schedule = Schedule::new(STEP, 1)?;
     schedule.add_module(City::step);
@@ -190,9 +203,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if tick.is_multiple_of(CYCLE) {
             eprintln!(
-                "tick={tick} wall_s={:.3} rss_kib={rss} hwm_kib={hwm} state={:016x}",
+                "tick={tick} wall_s={:.3} rss_kib={rss} hwm_kib={hwm} state={:016x} row_frames={}",
                 start.elapsed().as_secs_f64(),
-                s.hash
+                s.hash,
+                city.space.row_frames
             );
             if tick >= cycles * CYCLE && start.elapsed().as_secs() >= seconds {
                 break;

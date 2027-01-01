@@ -64,3 +64,36 @@ fn reused_draw_list_matches_cpu_indices_and_offscreen_pixels() -> Result<(), Str
     renderer.upload(&wide)?;
     check_frame(&gpu, &mut renderer, &wide, [i32::MIN, i32::MAX - 5])
 }
+
+#[test]
+#[ignore = "requires a hardware adapter with compute and indirect drawing"]
+fn marker_upload_is_checked_and_draws_full_precision_edges() -> Result<(), String> {
+    use simivo_gpu::PackedMarker;
+    let gpu = Headless::new()?;
+    assert!(matches!(
+        gpu.device.adapter_info().device_type,
+        wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::DiscreteGpu
+    ));
+    let mut renderer = IndirectRenderer::new_markers(&gpu, SIZE, 3)?;
+    let markers = [
+        PackedMarker::new(0, 0, 1).unwrap(),
+        PackedMarker::new(16383, 16383, 16).unwrap(),
+        PackedMarker::new(37, 2, 2).unwrap(),
+    ];
+    let rectangles = [
+        RectInstance::new([0, 0], [1, 1], [255; 4]),
+        RectInstance::new([16383; 2], [16399; 2], [255; 4]),
+        RectInstance::new([37, 2], [39, 4], [255; 4]),
+    ];
+    renderer.upload_markers(&markers)?;
+    assert!(renderer.upload(&rectangles).is_err());
+    assert!(renderer.upload_markers(&[markers[0]; 4]).is_err());
+    for origin in [[0; 2], [16381; 2], [16399; 2]] {
+        check_frame(&gpu, &mut renderer, &rectangles, origin)?;
+    }
+    renderer.upload_markers(&[])?;
+    check_frame(&gpu, &mut renderer, &[], [0; 2])?;
+    let mut legacy = IndirectRenderer::new(&gpu, SIZE, 3)?;
+    assert!(legacy.upload_markers(&markers).is_err());
+    Ok(())
+}

@@ -31,6 +31,9 @@ pub struct Space {
     vehicles: usize,
     density: Vec<u32>,
     index: Index,
+    spare: Option<Index>,
+    previous_work: usize,
+    pub row_frames: u64,
 }
 
 fn cell(p: Point) -> usize {
@@ -55,7 +58,15 @@ impl Space {
         } else {
             Index::Rows(vec![Vec::new(); CELLS])
         };
-        Self { entities, vehicles, density: vec![0; CELLS], index }
+        Self { entities, vehicles, density: vec![0; CELLS], index, spare: None, previous_work: 0, row_frames: 0 }
+    }
+
+    /// Chains are cheap to build but expensive to follow through a dense
+    /// crowd. Adapt from the previous observed work, never the phase name.
+    pub fn adaptive(entities: usize, vehicles: usize) -> Self {
+        let mut space = Self::new(entities, vehicles, true);
+        space.spare = Some(Index::Rows(vec![Vec::new(); CELLS]));
+        space
     }
 
     /// Non-vehicle population from the most recent update, initially all zero.
@@ -154,6 +165,17 @@ impl Space {
     }
 
     pub fn update(&mut self, points: &[Point], tick: u64) -> Stats {
+        if let Some(spare) = &mut self.spare {
+            // Hysteresis avoids toggling at a single noisy crossover.
+            let switch = match self.index {
+                Index::Chains { .. } => self.previous_work > self.entities / 5,
+                Index::Rows(_) => self.previous_work < self.entities / 10,
+            };
+            if switch {
+                std::mem::swap(&mut self.index, spare);
+            }
+        }
+        self.row_frames += u64::from(matches!(self.index, Index::Rows(_)));
         let mut stats = Stats { queries: QUERIES, hottest: self.rebuild(points), ..Stats::default() };
         let mut counts = [0; QUERIES];
         for (query, count) in counts.iter_mut().enumerate() {
@@ -165,6 +187,7 @@ impl Space {
             stats.candidates += *count;
         }
         counts.sort_unstable();
+        self.previous_work = stats.candidates;
         stats.max_candidates = counts[QUERIES - 1];
         stats.p95 = counts[(QUERIES * 95).div_ceil(100) - 1];
         stats
@@ -228,6 +251,7 @@ mod tests {
         let mut points = vec![Point { x: 0, y: 0 }; 4096];
         let mut rows = Space::new(points.len(), 91, false);
         let mut chains = Space::new(points.len(), 91, true);
+        let mut adaptive = Space::adaptive(points.len(), 91);
         for tick in 0..12 {
             for (id, p) in points.iter_mut().enumerate() {
                 let t = tick as usize;
@@ -239,6 +263,9 @@ mod tests {
             }
             let expected = rows.update(&points, tick);
             assert_eq!(chains.update(&points, tick), expected);
+            assert_eq!(adaptive.update(&points, tick), expected);
+            assert_eq!(adaptive.density(), rows.density());
+            adaptive.verify(&points, tick);
             assert_eq!(rows.density(), chains.density());
             chains.verify(&points, tick);
             let mut counts = [0_usize; QUERIES];
