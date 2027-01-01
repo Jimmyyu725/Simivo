@@ -1,7 +1,7 @@
 //! Standalone software-rendered sandbox. Simulation ticks never depend on the draw order.
 mod draw;
 mod input;
-use simivo_sandbox::{world, MAP, XY};
+use simivo_sandbox::{MAP, XY, world};
 
 use input::{Action, Controls};
 use minifb::{Key, Window, WindowOptions};

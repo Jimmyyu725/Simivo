@@ -131,10 +131,14 @@ impl World {
 
     /// Submit a single precomputed formation slot. Keep previous orders
     /// when the player changes the selection.
-    pub fn order_unit(&mut self, id: usize, goal: XY) {
+    pub fn order_unit(&mut self, id: usize, goal: XY) -> bool {
         if let Some(unit) = self.units.get_mut(id)
-            && goal.into_iter().all(|v| (0.0..MAP).contains(&v)) {
+            && goal.into_iter().all(|v| (0.0..MAP).contains(&v))
+        {
             unit.motion = Motion::Ordered(goal);
+            true
+        } else {
+            false
         }
     }
 
@@ -145,8 +149,8 @@ impl World {
 
     /// Digest includes the in-flight orders and FIFO, not just the positions.
     pub fn state_hash(&self) -> u64 {
-        let mix = |h:u64, v:u64| (h ^ v).wrapping_mul(0x100_0000_01b3);
-        let xy = |p:XY| (u64::from(p[0].to_bits()) << 32) | u64::from(p[1].to_bits());
+        let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x100_0000_01b3);
+        let xy = |p: XY| (u64::from(p[0].to_bits()) << 32) | u64::from(p[1].to_bits());
         let mut h = mix(self.ticks, u64::from(self.jam));
         for u in &self.units {
             h = mix(mix(h, xy(u.pos)), xy(u.road));
@@ -157,7 +161,9 @@ impl World {
                 Motion::Ordered(target) => mix(mix(h, 3), xy(target)),
             };
         }
-        for &id in &self.queue { h = mix(h,id as u64); }
+        for &id in &self.queue {
+            h = mix(h, id as u64);
+        }
         h
     }
 
@@ -165,10 +171,14 @@ impl World {
         self.selection.len()
     }
 
-    pub fn select(&mut self, a: XY, b: XY) {
+    pub fn clear_selection(&mut self) {
         for id in self.selection.drain(..) {
             self.units[id as usize].selected = false;
         }
+    }
+
+    pub fn select(&mut self, a: XY, b: XY) {
+        self.clear_selection();
         let lo = [a[0].min(b[0]), a[1].min(b[1])];
         let hi = [a[0].max(b[0]), a[1].max(b[1])];
         if lo.iter().any(|&x| x >= MAP) || hi.iter().any(|&x| x < 0.0) {
