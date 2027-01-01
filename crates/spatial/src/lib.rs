@@ -58,7 +58,7 @@ impl fmt::Display for SpatialError {
             Self::PointOutOfBounds { index } => write!(f, "point {index} is outside the grid"),
             Self::TooManyNodes => write!(f, "the network exceeds {MAX_BUCKETS} nodes"),
             Self::InvalidNode { node, node_count } => write!(f, "node {node} is outside 0..{node_count}"),
-            Self::CapacityExceeded => f.write_str("the requested buffer cannot be represented on this platform"),
+            Self::CapacityExceeded => f.write_str("the requested buffer exceeds available capacity"),
             Self::TooManyEntries => f.write_str("the point or road count exceeds u32::MAX"),
         }
     }

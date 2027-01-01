@@ -191,3 +191,19 @@ fn every_three_node_digraph_with_absent_free_or_unit_edges_matches_forward_searc
         }
     }
 }
+
+#[test]
+fn a_reused_batch_keeps_capacity_and_rejects_invalid_origins_atomically() {
+    let tree = RoadNetwork::new(3, &[Road::new(1, 2, 5)]).unwrap().routes_to(2).unwrap();
+    let mut output = tree.routes_from(&[0, 2, 1, 1]).unwrap();
+    let initial = output.clone();
+    let allocation = output.as_ptr();
+    assert!(tree.routes_into(&[1, 3, 0], &mut output).is_err());
+    assert_eq!(output, initial);
+    tree.routes_into(&[1, 0], &mut output).unwrap();
+    assert_eq!(output, [initial[2], None]);
+    assert_eq!(allocation, output.as_ptr());
+    tree.routes_into(&[], &mut output).unwrap();
+    assert!(output.is_empty());
+    assert_eq!(allocation, output.as_ptr());
+}

@@ -137,8 +137,25 @@ impl RouteTree {
 
     /// Preserve request order and duplicates. An invalid origin fails the batch.
     pub fn routes_from(&self, origins: &[u32]) -> Result<Vec<Option<Route>>, SpatialError> {
-        std::alloc::Layout::array::<Option<Route>>(origins.len()).map_err(|_| SpatialError::CapacityExceeded)?;
-        origins.iter().map(|&origin| self.route_from(origin)).collect()
+        let mut routes = Vec::new();
+        self.routes_into(origins, &mut routes)?;
+        Ok(routes)
+    }
+
+    /// Reuse an output buffer for repeated batches. On error its prior contents
+    /// are unchanged. For individual requests, use [`Self::route_from`] instead.
+    pub fn routes_into(&self, origins: &[u32], routes: &mut Vec<Option<Route>>) -> Result<(), SpatialError> {
+        let count = self.distances.len() as u32;
+        for &origin in origins {
+            validate_node(origin, count)?;
+        }
+        let extra = origins.len().saturating_sub(routes.len());
+        routes.try_reserve_exact(extra).map_err(|_| SpatialError::CapacityExceeded)?;
+        routes.clear();
+        for &origin in origins {
+            routes.push(self.route_from(origin)?);
+        }
+        Ok(())
     }
 
     /// Retained distance and next-hop payload, excluding allocator overhead.

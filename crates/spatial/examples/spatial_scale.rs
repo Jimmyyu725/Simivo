@@ -134,11 +134,15 @@ fn road_workload() {
     let (all, full_ns) = timed(|| tree.routes_from(&origins).unwrap());
     assert_eq!(baseline, indexed);
     assert_eq!(baseline.as_slice(), &all[..CHECK_ROUTES]);
+    let mut reused = all.clone();
+    reused.fill(None);
+    let (_, reuse_ns) = timed(|| tree.routes_into(&origins, &mut reused).unwrap());
+    assert_eq!(all, reused);
     println!(
         "metric=spatial_routes baseline=bellman_ford shared_destinations=1 seed={SEED} nodes={NODES} roads={} destination={DESTINATION} requests={REQUESTS} \
          reachable={} check=prefix_exact checked_requests={CHECK_ROUTES} baseline_sample_checksum={} \
          tree_sample_checksum={} tree_full_checksum={} baseline_sample_ns={search_ns} network_build_ns={build_ns} \
-         tree_build_ns={tree_ns} tree_sample_ns={sample_ns} tree_full_ns={full_ns} network_tree_and_batch_ns={} input_roads_bytes={} \
+         tree_build_ns={tree_ns} tree_sample_ns={sample_ns} tree_full_ns={full_ns} reused_batch_ns={reuse_ns} network_tree_and_batch_ns={} input_roads_bytes={} \
          network_bytes={} tree_bytes={} batch_bytes={}",
         roads.len(),
         all.iter().flatten().count(),

@@ -9,6 +9,10 @@
 
 pub use crate::core::{AdvanceReport, Module, Schedule, ScheduleError, Tick};
 
+// Keep weighted edges distinct from the traffic model's single-lane roads.
+pub use crate::spatial::{Point, PointGrid, Road as RoadEdge, RoadNetwork, Route, RouteTree, SpatialError};
+pub use crate::traffic::{Mode as TrafficMode, Traffic, TrafficError, Vehicle};
+
 // Stable math types and floating-origin rebasing.
 pub use crate::math::{
     DMat3, DMat4, DQuat, DVec2, DVec3, DVec4, FloatingOrigin, IVec2, IVec3, Mat3, Mat4, Quat, UVec2, UVec3, Vec2, Vec3,

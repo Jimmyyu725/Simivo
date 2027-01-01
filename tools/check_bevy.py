@@ -74,8 +74,10 @@ def dependency_names(package, *features):
 def check_layers():
     # Check each public entry point separately: workspace feature unification
     # would otherwise hide accidental links from the native core to the backend.
-    core = dependency_names("simivo-core")
-    require(core == {"simivo-core"}, f"Core must be std-only: {sorted(core)}")
+    native = {"simivo-core", "simivo-traffic", "simivo-spatial"}
+    for package in sorted(native):
+        dependencies = dependency_names(package)
+        require(dependencies == {package}, f"{package} must be std-only: {sorted(dependencies)}")
     for flags, uses_bevy, uses_gpu in (
         ((), False, False),
         (("gpu",), False, True),
@@ -84,12 +86,12 @@ def check_layers():
     ):
         names = dependency_names("simivo", *flags)
         mode = "+".join(flags) or "native"
-        require("simivo-core" in names, f"{mode}: missing simulation core")
+        require(native <= names, f"{mode}: missing native modules: {sorted(native - names)}")
         require(any(map(engine, names)) == uses_bevy, f"{mode}: wrong Bevy boundary")
         require(("simivo-bevy" in names) == uses_bevy, f"{mode}: wrong adapter selection")
         require(("wgpu" in names) == uses_gpu, f"{mode}: wrong GPU boundary")
         require(("simivo-gpu" in names) == uses_gpu, f"{mode}: wrong GPU module selection")
-    print("Verified std-only core and native, gpu, bevy, render dependency boundaries")
+    print("Verified std-only core, spatial and traffic crates; native, gpu, bevy, render dependency boundaries")
 
 
 def main():
