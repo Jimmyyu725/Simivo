@@ -53,6 +53,7 @@ render = ["bevy", "gpu", "simivo-bevy/render"]
 
 [dependencies]
 simivo-core = { path = "crates/core" }
+glam.workspace = true
 simivo-orbit = { path = "crates/orbit" }
 simivo-camera.workspace = true
 simivo-planet = { path = "crates/planet" }

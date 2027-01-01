@@ -12,7 +12,7 @@
 
 </div>
 
-[模組架構](../../docs/ARCHITECTURE.md)
+[模組架構](../../docs/ARCHITECTURE.md) · [原生 API](../../docs/NATIVE.md) (EN)
 
 ---
 
@@ -59,7 +59,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 | `render` | 否 | 同時啟用 `bevy`、`gpu`、[渲染圖配接器](../../crates/bevy/src/graph.rs)（`RenderHost`）與[共享裝置輔助函式](../../crates/bevy/src/gpu.rs) |
 
 ```rust
-use simivo::core::{Schedule, Tick};
+use simivo::prelude::{Schedule, Tick};
 use std::time::Duration;
 
 fn main() {
@@ -75,11 +75,12 @@ fn main() {
 
 ### 快速開始
 
-複製儲存庫並執行無視窗的行星飛掠範例：
+先執行不依賴 Bevy 的原生範例，再以內建的執行環境模擬行星飛掠。兩者都不會開啟視窗。
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
+cargo run --locked --no-default-features --example native
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

@@ -12,7 +12,7 @@
 
 </div>
 
-[模块架构](../../docs/ARCHITECTURE.md)
+[模块架构](../../docs/ARCHITECTURE.md) · [原生 API](../../docs/NATIVE.md) (EN)
 
 ---
 
@@ -59,7 +59,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 | `render` | 否 | 同时启用 `bevy`、`gpu`、[渲染图适配器](../../crates/bevy/src/graph.rs)（`RenderHost`）与[共享设备接口](../../crates/bevy/src/gpu.rs) |
 
 ```rust
-use simivo::core::{Schedule, Tick};
+use simivo::prelude::{Schedule, Tick};
 use std::time::Duration;
 
 fn main() {
@@ -75,11 +75,12 @@ fn main() {
 
 ### 快速开始
 
-克隆仓库并运行无窗口的行星飞掠示例：
+先运行不依赖 Bevy 的原生示例，再用内置运行时模拟行星飞掠。两个示例都不打开窗口。
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
+cargo run --locked --no-default-features --example native
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

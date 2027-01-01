@@ -12,7 +12,7 @@
 
 </div>
 
-[البنية](../../docs/ARCHITECTURE.md)
+[البنية](../../docs/ARCHITECTURE.md) · [واجهة البرمجة الأصلية](../../docs/NATIVE.md) (EN)
 
 ---
 
@@ -59,7 +59,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 | `render` | لا | `bevy` + `gpu` + [محوّل مخطط التصيير](../../crates/bevy/src/graph.rs) (`RenderHost`) و[أدوات الجهاز المشترك](../../crates/bevy/src/gpu.rs) |
 
 ```rust
-use simivo::core::{Schedule, Tick};
+use simivo::prelude::{Schedule, Tick};
 use std::time::Duration;
 
 fn main() {
@@ -75,11 +75,12 @@ fn main() {
 
 ### البدء السريع
 
-استنسخ المستودع وشغّل مثال التحليق الكوكبي دون نافذة:
+شغّل المثال الأصلي من دون Bevy أولًا، ثم حاكِ التحليق قرب كوكب باستخدام المحرك المدمج. يعمل المثالان من دون فتح نافذة.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
+cargo run --locked --no-default-features --example native
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

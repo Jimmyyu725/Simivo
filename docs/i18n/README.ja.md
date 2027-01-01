@@ -12,7 +12,7 @@
 
 </div>
 
-[アーキテクチャ](../../docs/ARCHITECTURE.md)
+[アーキテクチャ](../../docs/ARCHITECTURE.md) · [ネイティブ API](../../docs/NATIVE.md) (EN)
 
 ---
 
@@ -59,7 +59,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 | `render` | 無効 | `bevy` + `gpu` + [レンダーグラフアダプタ](../../crates/bevy/src/graph.rs)（`RenderHost`）および[共有デバイスヘルパー](../../crates/bevy/src/gpu.rs) |
 
 ```rust
-use simivo::core::{Schedule, Tick};
+use simivo::prelude::{Schedule, Tick};
 use std::time::Duration;
 
 fn main() {
@@ -75,11 +75,12 @@ fn main() {
 
 ### クイックスタート
 
-リポジトリをクローンし、ヘッドレスの惑星フライバイサンプルを実行します。
+まず Bevy を使わないネイティブのサンプルを実行し、次に組み込みランタイムで惑星フライバイを試します。どちらもウィンドウは開きません。
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
+cargo run --locked --no-default-features --example native
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

@@ -12,7 +12,7 @@
 
 </div>
 
-[Arquitectura](../../docs/ARCHITECTURE.md)
+[Arquitectura](../../docs/ARCHITECTURE.md) · [API nativa](../../docs/NATIVE.md) (EN)
 
 ---
 
@@ -59,7 +59,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 | `render` | No | `bevy` + `gpu` + [adaptador de grafo de render](../../crates/bevy/src/graph.rs) (`RenderHost`) y [utilidades de dispositivo compartido](../../crates/bevy/src/gpu.rs) |
 
 ```rust
-use simivo::core::{Schedule, Tick};
+use simivo::prelude::{Schedule, Tick};
 use std::time::Duration;
 
 fn main() {
@@ -75,11 +75,12 @@ fn main() {
 
 ### Inicio rápido
 
-Clona el repositorio y ejecuta el ejemplo headless de sobrevuelo planetario:
+Ejecuta el ejemplo nativo sin Bevy y después simula un sobrevuelo planetario con el motor integrado. Ninguno abre una ventana.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
+cargo run --locked --no-default-features --example native
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

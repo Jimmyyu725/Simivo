@@ -12,7 +12,7 @@
 
 </div>
 
-[모듈 구조](../../docs/ARCHITECTURE.md)
+[모듈 구조](../../docs/ARCHITECTURE.md) · [네이티브 API](../../docs/NATIVE.md) (EN)
 
 ---
 
@@ -59,7 +59,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 | `render` | 꺼짐 | `bevy` + `gpu` + [렌더 그래프 어댑터](../../crates/bevy/src/graph.rs)(`RenderHost`) 및 [공유 디바이스 헬퍼](../../crates/bevy/src/gpu.rs) |
 
 ```rust
-use simivo::core::{Schedule, Tick};
+use simivo::prelude::{Schedule, Tick};
 use std::time::Duration;
 
 fn main() {
@@ -75,11 +75,12 @@ fn main() {
 
 ### 빠른 시작
 
-저장소를 클론하고 헤드리스 행성 플라이바이 예제를 실행합니다.
+먼저 Bevy 없이 네이티브 예제를 실행한 후 내장 런타임으로 행성 근접 비행을 시뮬레이션합니다. 두 예제 모두 창을 열지 않습니다.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
+cargo run --locked --no-default-features --example native
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

@@ -12,7 +12,7 @@
 
 </div>
 
-[Архитектура](../../docs/ARCHITECTURE.md)
+[Архитектура](../../docs/ARCHITECTURE.md) · [Нативный API](../../docs/NATIVE.md) (EN)
 
 ---
 
@@ -59,7 +59,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 | `render` | Нет | `bevy` + `gpu` + [адаптер графа рендера](../../crates/bevy/src/graph.rs) (`RenderHost`) и [утилиты общего устройства](../../crates/bevy/src/gpu.rs) |
 
 ```rust
-use simivo::core::{Schedule, Tick};
+use simivo::prelude::{Schedule, Tick};
 use std::time::Duration;
 
 fn main() {
@@ -75,11 +75,12 @@ fn main() {
 
 ### Быстрый старт
 
-Клонируйте репозиторий и запустите headless-пример пролёта мимо планеты:
+Запустите нативный пример без Bevy, а затем смоделируйте пролёт мимо планеты со встроенным движком. Оба примера работают без окна.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
+cargo run --locked --no-default-features --example native
 cargo run --locked -p simivo-bevy --example flyby
 ```
 
