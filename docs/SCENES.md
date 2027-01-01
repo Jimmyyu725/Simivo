@@ -66,6 +66,46 @@ only for City. `engaged` uses the pre-damage definition in [Battle](BATTLE.md).
 The committed state digest starts at zero. Selection, commands and world
 generation are checked separately from the simulation digest.
 
+## Snapshot v1
+
+`frame_stamp()` describes the last logical segment, not the duration of a
+render call. Scene IDs are City = 1, Battle = 2, Sandbox = 3. Simulation time
+starts at zero in each world and advances by 20,000,000 ns per tick. On a
+reset both endpoints are zero. Never interpolate across a world generation.
+A fast display may submit multiple draws between commits; count actual
+position changes independently of presentation callbacks.
+
+Zip `actors()` with `motion()` by slot, including dead slots. Treat the
+world generation, slot and actor generation as one identity. On a continuous
+segment use `previous + (pos - previous) * clamp(alpha, 0, 1)` for position
+only. A cut sets both positions equal. First publication, hidden or dead
+actors, visibility transitions, replacements, map wraps and discontinuities
+do not interpolate. Visibility and health always come from the newest tick.
+Do not match bullets or impacts by index: those arrays are compacted.
+Paused or manually stepped views use the current endpoint. Commands can
+change selection at the same tick without moving either endpoint.
+
+`advance(steps)` accepts 0 through 8. For City and Sandbox it skips only
+unobserved intermediate exports, not underlying steps. Battle collects hits
+and casualties at **every** tick with the visibility at that tick. The return
+value is the ordered list of events for this request only; use
+`(world_generation, tick, ordinal)` as the event key. Different events may
+share a location. A zero-step request emits no events and leaves history
+intact. `impacts()` is still a snapshot of the last tick, not another stream.
+The final slot pair is always t-1 and t, even after multiple updates.
+
+Separate command execution, world updates, slot export and host packing in
+measurements. The following release examples use real simulation steps but
+no display. The clock example uses synthetic wall time, a delayed publication
+and a deliberate stall at each speed. On retirement, charge pending and
+in-flight time to the old generation exactly once.
+
+```sh
+cargo run --release --locked -p simivo-scenes --example command_cost
+cargo run --release --locked -p simivo-scenes --example frame_probe
+cargo run --release --locked -p simivo-scenes --example clock_trace
+```
+
 ## Recording and playback
 
 Use a fresh directory. Both processes below use CPU simulation only:
