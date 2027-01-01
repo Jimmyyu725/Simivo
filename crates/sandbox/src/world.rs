@@ -129,6 +129,38 @@ impl World {
         }
     }
 
+    /// Submit a single precomputed formation slot. Keep previous orders
+    /// when the player changes the selection.
+    pub fn order_unit(&mut self, id: usize, goal: XY) {
+        if let Some(unit) = self.units.get_mut(id)
+            && goal.into_iter().all(|v| (0.0..MAP).contains(&v)) {
+            unit.motion = Motion::Ordered(goal);
+        }
+    }
+
+    /// Actual waiters (the FIFO can also contain cancelled entries).
+    pub fn queued(&self) -> usize {
+        self.units.iter().filter(|u| matches!(u.motion, Motion::Queued)).count()
+    }
+
+    /// Digest includes the in-flight orders and FIFO, not just the positions.
+    pub fn state_hash(&self) -> u64 {
+        let mix = |h:u64, v:u64| (h ^ v).wrapping_mul(0x100_0000_01b3);
+        let xy = |p:XY| (u64::from(p[0].to_bits()) << 32) | u64::from(p[1].to_bits());
+        let mut h = mix(self.ticks, u64::from(self.jam));
+        for u in &self.units {
+            h = mix(mix(h, xy(u.pos)), xy(u.road));
+            h = match u.motion {
+                Motion::Driving => mix(h, 0),
+                Motion::Queued => mix(h, 1),
+                Motion::Returning => mix(h, 2),
+                Motion::Ordered(target) => mix(mix(h, 3), xy(target)),
+            };
+        }
+        for &id in &self.queue { h = mix(h,id as u64); }
+        h
+    }
+
     pub fn selected(&self) -> usize {
         self.selection.len()
     }
