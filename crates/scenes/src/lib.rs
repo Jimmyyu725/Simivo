@@ -10,7 +10,7 @@ use simivo_battle::{Battle, Pos, Scene};
 use simivo_city::City;
 use simivo_core::Tick;
 use simivo_sandbox::World;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const STEP: Duration = Duration::from_millis(20);
 
@@ -113,6 +113,21 @@ impl Simulation {
     }
 
     pub fn step(&mut self) {
+        self.update();
+        self.refresh();
+    }
+
+    /// Execute one real step and time world evolution and slot export separately.
+    /// Neither duration participates in a state digest or replay.
+    pub fn step_timed(&mut self) -> (Duration, Duration) {
+        let start = Instant::now();
+        self.update();
+        let snapshot = Instant::now();
+        self.refresh();
+        (snapshot - start, snapshot.elapsed())
+    }
+
+    fn update(&mut self) {
         self.metrics.tick = self.metrics.tick.checked_add(1).expect("scene clock exhausted");
         let tick = Tick { index: self.metrics.tick, step: STEP };
         match &mut self.engine {
@@ -120,7 +135,6 @@ impl Simulation {
             Engine::Battle(b) => b.step(tick),
             Engine::Sandbox(s) => s.step(),
         }
-        self.refresh();
     }
 
     fn refresh(&mut self) {
@@ -273,9 +287,9 @@ impl Simulation {
                 let layout = Layout::new(self.formation, to, ids.len(), extent);
                 let targets = ids.iter().enumerate().map(|(slot, &id)| (id, layout.at(slot)));
                 match &mut self.engine {
-                    Engine::City(c) => c.order_moves(
-                        targets.map(|(id, [x, y])| (id, simivo_spatial::Point::new(x as i32, y as i32))),
-                    ),
+                    Engine::City(c) => {
+                        c.order_moves(targets.map(|(id, [x, y])| (id, simivo_spatial::Point::new(x as i32, y as i32))))
+                    }
                     Engine::Battle(b) => {
                         for (id, [x, y]) in targets {
                             b.order_move(id, Pos::new(x as i32, y as i32));
