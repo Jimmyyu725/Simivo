@@ -10,6 +10,7 @@ use simivo_battle::{Battle, Pos, Scene};
 use simivo_city::City;
 use simivo_core::Tick;
 use simivo_sandbox::World;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const STEP: Duration = Duration::from_millis(20);
@@ -28,6 +29,7 @@ pub struct Simulation {
     actors: Vec<Actor>,
     motion: Vec<Motion>,
     selected: Vec<usize>,
+    selected_hash: OnceLock<u64>,
     formation: Formation,
     fog: Vec<u8>,
     queues: Vec<u32>,
@@ -64,6 +66,7 @@ impl Simulation {
             actors,
             motion: vec![Motion::default(); count],
             selected: Vec::new(),
+            selected_hash: OnceLock::new(),
             formation: Formation::Box,
             fog: Vec::new(),
             queues: Vec::new(),
@@ -179,7 +182,11 @@ impl Simulation {
                     let corner = old.pos[0] as i32 / 16 != u.pos.x / 16 && old.pos[1] as i32 / 16 != u.pos.y / 16;
                     *history = Motion::between(old.pos, a.pos, same && !corner, 3.0);
                 }
+                // A dead or recycled slot is removed, never re-selected implicitly.
                 self.selected.retain(|&i| self.actors[i].selected);
+                if self.selected.len() != m.selected {
+                    self.selected_hash.take();
+                }
                 m.selected = self.selected.len();
                 self.fog.resize(128 * 128, 0);
                 for (i, v) in self.fog.iter_mut().enumerate() {
@@ -225,6 +232,20 @@ impl Simulation {
             Command::Select { a, b } => {
                 if !valid(a) || !valid(b) {
                     return Err("non-finite selection".into());
+                }
+                // City has permanent, living team-A slots. A full-map box needs
+                // no position scans or clear-and-reselect pass over the same IDs.
+                if matches!(self.scenario, Scenario::City { .. })
+                    && (0..2).all(|i| a[i].min(b[i]) <= 0.0 && a[i].max(b[i]) >= extent)
+                {
+                    if self.selected.len() != self.actors.len() {
+                        self.selected_hash.take();
+                        self.selected.clear();
+                        self.selected.extend(0..self.actors.len());
+                        self.actors.iter_mut().for_each(|actor| actor.selected = true);
+                        self.metrics.selected = self.selected.len();
+                    }
+                    return Ok(self.metrics.selected);
                 }
                 self.clear_selection();
                 if let Engine::Sandbox(s) = &mut self.engine {
@@ -318,6 +339,7 @@ impl Simulation {
     }
 
     fn clear_selection(&mut self) {
+        self.selected_hash.take();
         if let Engine::Sandbox(s) = &mut self.engine {
             s.clear_selection();
         }
@@ -329,9 +351,11 @@ impl Simulation {
 
     /// Stable slot order; count and ID generation changes both affect the digest.
     pub fn selection_hash(&self) -> u64 {
-        self.selected.iter().fold(0xcbf29ce484222325, |h, &id| {
-            let a = self.actors[id];
-            (h ^ ((u64::from(a.generation) << 32) | u64::from(a.id))).wrapping_mul(0x100000001b3)
+        *self.selected_hash.get_or_init(|| {
+            self.selected.iter().fold(0xcbf29ce484222325, |h, &id| {
+                let a = self.actors[id];
+                (h ^ ((u64::from(a.generation) << 32) | u64::from(a.id))).wrapping_mul(0x100000001b3)
+            })
         })
     }
 }

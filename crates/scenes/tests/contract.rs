@@ -227,3 +227,32 @@ fn battle_damage_follows_flight_and_reinforcements_do_not_inherit_selection() {
     }
     panic!("no friendly casualty by tick 200");
 }
+
+#[test]
+fn selection_digest_follows_replacements_even_on_the_same_tick() {
+    let mut sim = Simulation::new(CITY).unwrap();
+    let empty = sim.selection_hash();
+    let all = Select { a: [3200., 0.], b: [0., 3200.] };
+    assert_eq!(sim.apply(all), Ok(4096));
+    let full = sim.selection_hash();
+    assert_ne!(full, empty);
+    let first = sim.actors()[0].pos;
+    let last = sim.actors().last().unwrap().pos;
+    let mut digests = vec![];
+    for p in [first, last] {
+        sim.apply(Select { a: p, b: p }).unwrap();
+        let ids: Vec<_> = sim.actors().iter().filter(|a| a.selected).map(|a| a.id).collect();
+        assert!(!ids.is_empty() && ids.len() < 4096);
+        let expected = ids.iter().fold(0xcbf29ce484222325u64, |h, &id| (h ^ id as u64).wrapping_mul(0x100000001b3));
+        assert_eq!(sim.selection_hash(), expected);
+        digests.push(expected);
+    }
+    assert_ne!(digests[0], digests[1]);
+    for _ in 0..2 {
+        assert_eq!(sim.apply(all), Ok(4096));
+        assert_eq!(sim.selection_hash(), full);
+        assert!(sim.actors().iter().all(|a| a.selected));
+    }
+    assert_eq!(sim.apply(Clear), Ok(4096));
+    assert_eq!((sim.metrics().tick, sim.selection_hash()), (0, empty));
+}
