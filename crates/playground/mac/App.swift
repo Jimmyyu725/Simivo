@@ -30,13 +30,13 @@ final class Playground: NSView, MTKViewDelegate {
     var prior: Packet?
     var clock = MotionClock()
     var smoothing = true
-    var reserved = 0, retiredDrops = 0, requestID = 0, displayedRequest = 0
+    var reserved = 0, requestID = 0, displayedRequest = 0
     var arrivals: [Int: UInt64] = [:]
     var feedbackReady: [Int] = []
     var inputMs: Double = 0
     var flashes: [Flash] = []
     var pauseAfterFlight = false
-    var retiredPending: Double = 0
+    var retired = RetirementLedger()
     var speed: Double = 1
     var speedLabel: String { "\(fmt(speed,speed<0.5 ? 2:speed<1 ? 1:0))×" }
     var paused = false, health = true, fog = true
@@ -119,19 +119,20 @@ final class Playground: NSView, MTKViewDelegate {
         reserved = ticks
         let sent = clockNS()
         if paused { singles -= ticks } else if !initWorld { debt -= Double(ticks) * 20_000_000 }
+        let payload = Array(pending.prefix(128))
         let req: Info = [
             "scene": config.scene, "count": config.count, "dense": config.dense, "reset": initWorld,
-            "wire": 2, "steps": ticks, "commands": Array(pending.prefix(128)),
+            "wire": 2, "steps": ticks, "commands": payload,
         ]
         if trace != nil {
             record(
                 "dispatch",
                 [
                     "request_id": reqID, "before_ns": UInt64(before), "after_ns": UInt64(debt),
-                    "requested_steps": ticks, "sent_ns": sent, "commands": pending.map { $0["id"] ?? 0 },
+                    "requested_steps": ticks, "sent_ns": sent, "commands": payload.map { $0["id"] ?? 0 },
                 ])
         }
-        pending.removeFirst(min(128, pending.count))
+        pending.removeFirst(payload.count)
         let mark = epochID
         inFlight = true
         needsReset = false
@@ -141,6 +142,7 @@ final class Playground: NSView, MTKViewDelegate {
             s.reserved = 0
             if s.ending { return }
             if s.epochID != mark {
+                s.record("superseded-response", ["request_id": reqID, "old_epoch": mark, "steps": ticks])
                 s.updateHost()
                 return
             }
@@ -164,6 +166,8 @@ final class Playground: NSView, MTKViewDelegate {
                         "world-ready",
                         [
                             "generation": v.generation, "scene": v.scene, "count": v.count, "tick": v.tick,
+                            "vehicles": v.scene == "city" ? v.count / 10 : 0,
+                            "pedestrians": v.scene == "city" ? v.count - v.count / 10 : 0,
                             "selected": v.selected, "jam": v.jam, "queued": v.queued, "hash": v.hash,
                         ])
                 }
@@ -220,7 +224,13 @@ final class Playground: NSView, MTKViewDelegate {
         trace.event(entry)
     }
     func received(_ receipt: Info) {
-        record("receipt", receipt)
+        var log = receipt
+        if let snap = packet, let receiptHash = receipt["selectedHash"] as? String,
+            let currentHash = snap.raw["selectionHash"] as? String, receiptHash == currentHash
+        {
+            log["selectedVehicles"] = snap.info.selectedVehicles
+        }
+        record("receipt", log)
         if let id = receipt["id"] as? Int, arrivals[id] != nil { feedbackReady.append(id) }
         let action = receipt["action"] as? String ?? ""
         let count = receipt["affected"] as? Int ?? 0
@@ -240,14 +250,20 @@ final class Playground: NSView, MTKViewDelegate {
         needsDisplay = true
     }
     func load(_ scene: Scenario) {
+        let oldDebt = debt
+        let oldReserved = reserved
+        let oldSkipped = dropped
+        // Do not clear inFlight here: the stale response still owns the pipe.
+        retired.settle(debt: &debt, reserved: &reserved, skipped: &dropped)
         record(
-            "retire",
+            packet == nil ? "replace-pending-reset" : "retire",
             [
-                "pending_ns": UInt64(debt), "in_flight": reserved, "dropped": dropped,
-                "dropped_total": retiredDrops + dropped, "unpresented": arrivals.keys.sorted(),
+                "pending_ns": UInt64(oldDebt), "in_flight": oldReserved, "dropped": oldSkipped,
+                "dropped_total": retired.dropped, "retired_in_flight_steps": retired.inFlightSteps,
+                "retired_pending_ns": UInt64(retired.pendingNS),
+                "retired_outstanding_ns": UInt64(retired.outstandingNS),
+                "unpresented": arrivals.keys.sorted(),
             ])
-        retiredDrops += dropped
-        retiredPending += debt
         flashes = []
         pauseAfterFlight = false
         arrivals.removeAll()
@@ -263,10 +279,8 @@ final class Playground: NSView, MTKViewDelegate {
         paused = false
         speed = 1
         singles = 0
-        dropped = 0
         lastWall = 0
         lastDrawTick = 0
-        debt = 0
         drag = nil
         panOrigin = nil
         keys.removeAll()
@@ -328,12 +342,14 @@ final class Playground: NSView, MTKViewDelegate {
             "submissions": frameID, "presented": presentationCount - invalidPresents,
             "callbacks": presentationCount, "invalidPresent": invalidPresents, "gpuCompleted": gpuCount,
             "missingDrawables": drawableMisses, "simTick": packet?.info.tick ?? 0, "dropped": dropped,
-            "dropped_total": retiredDrops + dropped, "input_pending": arrivals.keys.sorted(),
+            "dropped_total": retired.dropped + dropped, "input_pending": arrivals.keys.sorted(),
             "elapsedNS": clockNS() - startNS, "captured": Array(captured).sorted(),
         ]
         let incomplete = force && (presentationCount < frameID || gpuCount < frameID)
         result["status"] = incomplete ? "incomplete" : (failed ? "failed" : "complete")
-        result["retired_pending_ns"] = UInt64(retiredPending)
+        result["retired_pending_ns"] = UInt64(retired.pendingNS)
+        result["retired_in_flight_steps"] = retired.inFlightSteps
+        result["retired_outstanding_ns"] = UInt64(retired.outstandingNS)
         result["in_flight"] = reserved
         result["pending_ns"] = UInt64(debt)
         if incomplete { failed = true }
@@ -486,7 +502,7 @@ final class Playground: NSView, MTKViewDelegate {
             let acts =
                 "\(n>0 ? v.simNS:0),\(v.selected),\(v.queued),\(v.jam ? 1:0),\(v.engaged[0]),\(v.engaged[1]),\(v.bullets),\(v.hits)"
             let clockRow =
-                "\(retiredDrops+dropped),\(waiting),\(Int(phase.logical)),\(phase.previousTick),\(phase.tick),\(phase.alpha),\(Int(phase.cursor)),\(Int(phase.target)),\(phase.reason)"
+                "\(retired.dropped+dropped),\(waiting),\(Int(phase.logical)),\(phase.previousTick),\(phase.tick),\(phase.alpha),\(Int(phase.cursor)),\(Int(phase.target)),\(phase.reason)"
             let costRow = "\(displayedRequest),\(v.applyNS),\(v.packNS)"
             trace?.frame(
                 "\(lead),\(acts),\(v.hash),\(visible),\(window.isKeyWindow ? 1:0),\(did),\(UInt64(backlog)),\(clockRow),\(costRow)"

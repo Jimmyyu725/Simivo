@@ -1,6 +1,23 @@
 import Foundation
 import Metal
 
+/// Outstanding, retired and skipped time are distinct. Retiring the same
+/// user action twice before the worker returns must not re-charge the request.
+struct RetirementLedger {
+    private(set) var dropped = 0
+    private(set) var pendingNS: Double = 0
+    private(set) var inFlightSteps = 0
+    var outstandingNS: Double { pendingNS + Double(inFlightSteps) * MotionClock.step }
+    mutating func settle(debt: inout Double, reserved: inout Int, skipped: inout Int) {
+        pendingNS += debt
+        inFlightSteps += reserved
+        dropped += skipped
+        debt = 0
+        reserved = 0
+        skipped = 0
+    }
+}
+
 /// Render time is absolute within one world, not debt modulo the step length.
 struct Phase {
     let previousTick: Int
@@ -47,6 +64,7 @@ struct MotionClock {
         let floor = max(0, end - (canUsePrior ? 2 : 1) * interval)
         let value = reason == "blend" ? min(end, max(floor, target, rendered)) : end
         let stalled = value <= rendered && !changed
+        precondition(value >= rendered && value <= end, "non-monotonic motion cursor")
         rendered = value
         let prior = canUsePrior && value < end - interval
         let to = tick - (prior ? 1 : 0)

@@ -153,6 +153,12 @@ extension Playground {
                 } else if let d = drag {
                     var a = camera.world(d.0)
                     var b = camera.world(q)
+                    record(
+                        "marquee",
+                        [
+                            "start": [d.0.x, d.0.y], "end": [q.x, q.y],
+                            "worldStart": [a.x, a.y], "worldEnd": [b.x, b.y],
+                        ])
                     let click = hypot(d.0.x - q.x, d.0.y - q.y) < 4
                     if click {
                         let range = 5 / camera.zoom
