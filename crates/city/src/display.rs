@@ -1,6 +1,6 @@
 //! One world unit per pixel. Only explicit verification reads back a completed frame.
 
-use simivo::gpu::{Headless, IndirectRenderer, RectInstance, headless, visible_indices};
+use simivo::gpu::{Headless, IndirectRenderer, PackedMarker, RectInstance, headless, visible_indices};
 use simivo::spatial::Point;
 use std::time::Duration;
 
@@ -61,12 +61,13 @@ pub struct Display<'a> {
     renderer: IndirectRenderer<'a>,
     vehicles: usize,
     scene: Vec<RectInstance>,
+    markers: Option<Vec<PackedMarker>>,
     origin: Option<[i32; 2]>,
     reference: Vec<[u8; 4]>,
 }
 
 impl<'a> Display<'a> {
-    pub fn new(gpu: &'a Headless, entities: usize, vehicles: usize) -> Result<Self, String> {
+    pub fn new(gpu: &'a Headless, entities: usize, vehicles: usize, packed: bool) -> Result<Self, String> {
         let info = gpu.device.adapter_info();
         if !matches!(info.device_type, wgpu::DeviceType::IntegratedGpu | wgpu::DeviceType::DiscreteGpu) {
             return Err(format!("city display requires a hardware GPU, got {} ({:?})", info.name, info.device_type));
@@ -76,7 +77,12 @@ impl<'a> Display<'a> {
         }
         Ok(Self {
             gpu,
-            renderer: IndirectRenderer::new(gpu, SIZE, entities)?,
+            renderer: if packed {
+                IndirectRenderer::new_markers(gpu, SIZE, entities)?
+            } else {
+                IndirectRenderer::new(gpu, SIZE, entities)?
+            },
+            markers: packed.then(|| vec![PackedMarker::default(); entities]),
             vehicles,
             scene: vec![RectInstance::new([0; 2], [1; 2], INK); entities],
             origin: None,
@@ -87,8 +93,19 @@ impl<'a> Display<'a> {
     /// Pack, upload, cull, draw and wait for this submission, without mapping any buffers.
     pub fn draw(&mut self, points: &[Point], tick: u64) -> Result<(), String> {
         self.origin = None;
-        pack(&mut self.scene, points, self.vehicles)?;
-        self.renderer.upload(&self.scene)?;
+        if let Some(markers) = self.markers.as_mut() {
+            assert_eq!(points.len(), markers.len());
+            for (id, (item, &p)) in markers.iter_mut().zip(points).enumerate() {
+                if !(0..MAP).contains(&p.x) || !(0..MAP).contains(&p.y) {
+                    return Err(format!("entity {id} outside the city"));
+                }
+                *item = PackedMarker::new(p.x, p.y, 1 + u32::from(id < self.vehicles)).ok_or("invalid marker")?;
+            }
+            self.renderer.upload_markers(markers)?;
+        } else {
+            pack(&mut self.scene, points, self.vehicles)?;
+            self.renderer.upload(&self.scene)?;
+        }
         let origin = camera(tick);
         let submission = self.renderer.draw(origin)?;
         let wait = wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(Duration::from_secs(30)) };
@@ -101,7 +118,9 @@ impl<'a> Display<'a> {
     }
 
     /// Compare every compacted ID and every RGBA byte outside the frame timer.
-    pub fn verify(&mut self) -> Result<usize, String> {
+    pub fn verify(&mut self, points: &[Point]) -> Result<usize, String> {
+        // Build the CPU oracle from original coordinates, not by decoding the packed inputs.
+        pack(&mut self.scene, points, self.vehicles)?;
         let origin = self.origin.ok_or("no completed city frame")?;
         let expected = visible_indices(&self.scene, origin, SIZE)?;
         let mut actual = self.renderer.read_visible()?;

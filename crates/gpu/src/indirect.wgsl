@@ -21,7 +21,6 @@ struct DrawList {
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var<storage, read> rects: array<Rect>;
 @group(0) @binding(2) var<storage, read_write> draws: DrawList;
 
 // Reserve a single contiguous output range per nonempty group, not one global atomic per hit.
@@ -33,7 +32,7 @@ fn cull(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     var keep = false;
     var slot = 0u;
     if id.x < frame.count {
-        let rect = rects[id.x];
+        let rect = instance_rect(id.x);
         keep = all(rect.lo < frame.hi) && all(rect.hi > frame.lo);
         if keep {
             slot = atomicAdd(&hits, 1u);
@@ -60,7 +59,7 @@ struct Vertex {
 
 @vertex
 fn quad(@builtin(vertex_index) vertex: u32, @location(0) index: u32) -> Vertex {
-    let rect = rects[index];
+    let rect = instance_rect(index);
     // Clip before subtracting: even a rectangle spanning the entire i32 range is safe.
     let lo = max(rect.lo, frame.lo) - frame.lo;
     let hi = min(rect.hi, frame.hi) - frame.lo;

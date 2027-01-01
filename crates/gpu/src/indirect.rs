@@ -28,6 +28,37 @@ impl RectInstance {
     }
 }
 
+/// An opaque white square. Coordinates are in 0..=16383, side in 1..=16 pixels.
+/// This representation needs four bytes per instance instead of 24.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct PackedMarker(u32);
+
+impl PackedMarker {
+    /// Reject out-of-range values rather than wrapping coordinates or sizes.
+    pub fn new(x: i32, y: i32, side: u32) -> Option<Self> {
+        if !(0..16384).contains(&x) || !(0..16384).contains(&y) || !(1..=16).contains(&side) {
+            return None;
+        }
+        Some(Self((x as u32) | ((y as u32) << 14) | ((side - 1) << 28)))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Input {
+    Rectangles,
+    Markers,
+}
+
+impl Input {
+    fn stride(self) -> u64 {
+        match self {
+            Self::Rectangles => size_of::<RectInstance>() as u64,
+            Self::Markers => size_of::<PackedMarker>() as u64,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Frame {
@@ -81,7 +112,7 @@ fn list_bytes(count: u32) -> u64 {
     HEADER_BYTES + u64::from(count) * 4
 }
 
-fn check_limits(limits: &wgpu::Limits, size: [u32; 2], capacity: usize) -> Result<u32, String> {
+fn check_limits(input: Input, limits: &wgpu::Limits, size: [u32; 2], capacity: usize) -> Result<u32, String> {
     Frame::new([0; 2], size, 0)?;
     if size.into_iter().any(|n| n > limits.max_texture_dimension_2d) {
         return Err("offscreen size exceeds the device's 2D texture limit".into());
@@ -102,7 +133,7 @@ fn check_limits(limits: &wgpu::Limits, size: [u32; 2], capacity: usize) -> Resul
     {
         return Err("indirect rectangles require 64-lane compute and vertex storage reads".into());
     }
-    let input_bytes = u64::from(capacity) * size_of::<RectInstance>() as u64;
+    let input_bytes = u64::from(capacity) * input.stride();
     if input_bytes.max(list_bytes(capacity)) > limits.max_buffer_size.min(limits.max_storage_buffer_binding_size) {
         return Err("capacity exceeds the device's storage buffer limits".into());
     }
@@ -116,6 +147,7 @@ pub struct IndirectRenderer<'a> {
     gpu: &'a Headless,
     size: [u32; 2],
     capacity: u32,
+    input: Input,
     count: u32,
     drawn: bool,
     frame: wgpu::Buffer,
@@ -130,9 +162,16 @@ pub struct IndirectRenderer<'a> {
 }
 
 impl<'a> IndirectRenderer<'a> {
-    fn pipelines(device: &wgpu::Device) -> Result<(wgpu::ComputePipeline, wgpu::RenderPipeline), String> {
+    fn pipelines(device: &wgpu::Device, input: Input) -> Result<(wgpu::ComputePipeline, wgpu::RenderPipeline), String> {
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = device.create_shader_module(wgpu::include_wgsl!("indirect.wgsl"));
+        let source = match input {
+            Input::Rectangles => concat!(include_str!("indirect.wgsl"), "\n", include_str!("rectangles.wgsl")),
+            Input::Markers => concat!(include_str!("indirect.wgsl"), "\n", include_str!("markers.wgsl")),
+        };
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("indirect instances"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
         let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("cull and compact"),
             layout: None,
@@ -174,18 +213,27 @@ impl<'a> IndirectRenderer<'a> {
 
     /// Allocate for at most `capacity` rectangles. The initial scene is empty.
     pub fn new(gpu: &'a Headless, size: [u32; 2], capacity: usize) -> Result<Self, String> {
+        Self::allocate(gpu, size, capacity, Input::Rectangles)
+    }
+
+    /// Allocate a renderer for [`PackedMarker`] uploads only.
+    pub fn new_markers(gpu: &'a Headless, size: [u32; 2], capacity: usize) -> Result<Self, String> {
+        Self::allocate(gpu, size, capacity, Input::Markers)
+    }
+
+    fn allocate(gpu: &'a Headless, size: [u32; 2], capacity: usize, input: Input) -> Result<Self, String> {
         let device = &gpu.device;
         if device.queue() != gpu.queue {
             return Err("the queue does not belong to the headless device".into());
         }
-        let capacity = check_limits(&device.limits(), size, capacity)?;
-        let (compute, render) = Self::pipelines(device)?;
+        let capacity = check_limits(input, &device.limits(), size, capacity)?;
+        let (compute, render) = Self::pipelines(device, input)?;
         let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
         };
         let frame = buffer("viewport", size_of::<Frame>() as u64, Usage::UNIFORM | Usage::COPY_DST);
-        let bytes = u64::from(capacity) * size_of::<RectInstance>() as u64;
+        let bytes = u64::from(capacity) * input.stride();
         let instances = buffer("rectangles", bytes, Usage::STORAGE | Usage::COPY_DST);
         let draws = buffer(
             "indirect args and indices",
@@ -228,6 +276,7 @@ impl<'a> IndirectRenderer<'a> {
             gpu,
             size,
             capacity,
+            input,
             count: 0,
             drawn: false,
             frame,
@@ -244,16 +293,28 @@ impl<'a> IndirectRenderer<'a> {
 
     /// Replace the scene, including with an empty slice. Rejected uploads leave the previous scene intact.
     pub fn upload(&mut self, instances: &[RectInstance]) -> Result<(), String> {
-        if instances.len() > self.capacity as usize {
-            return Err(format!("{} rectangles exceed capacity {}", instances.len(), self.capacity));
+        if self.input != Input::Rectangles || instances.len() > self.capacity as usize {
+            return Err("rectangle upload does not match renderer format or capacity".into());
         }
-        let count = validate_instances(instances)?;
+        self.write(validate_instances(instances)?, bytemuck::cast_slice(instances));
+        Ok(())
+    }
+
+    /// Replace the entire scene of a [`Self::new_markers`] renderer.
+    pub fn upload_markers(&mut self, markers: &[PackedMarker]) -> Result<(), String> {
+        if self.input != Input::Markers || markers.len() > self.capacity as usize {
+            return Err("marker upload does not match renderer format or capacity".into());
+        }
+        self.write(markers.len() as u32, bytemuck::cast_slice(markers));
+        Ok(())
+    }
+
+    fn write(&mut self, count: u32, data: &[u8]) {
         if count != 0 {
-            self.gpu.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(instances));
+            self.gpu.queue.write_buffer(&self.instances, 0, data);
         }
         self.count = count;
         self.drawn = false;
-        Ok(())
     }
 
     /// Submit culling and one indirect triangle-strip draw together, without waiting for GPU results.
@@ -389,15 +450,24 @@ mod tests {
     #[test]
     fn capacity_covers_dispatch_storage_and_padded_readback() {
         let limits = wgpu::Limits { max_compute_workgroups_per_dimension: 1, ..Default::default() };
-        assert!(check_limits(&limits, [1; 2], 0).is_err());
-        assert!(check_limits(&limits, [1; 2], 64).is_ok());
-        assert!(check_limits(&limits, [1; 2], 65).is_err());
-        assert!(check_limits(&limits, [1; 2], usize::MAX).is_err());
-        assert!(check_limits(&limits, [1, limits.max_texture_dimension_2d + 1], 1).is_err());
+        assert!(check_limits(Input::Rectangles, &limits, [1; 2], 0).is_err());
+        assert!(check_limits(Input::Rectangles, &limits, [1; 2], 64).is_ok());
+        assert!(check_limits(Input::Rectangles, &limits, [1; 2], 65).is_err());
+        assert!(check_limits(Input::Rectangles, &limits, [1; 2], usize::MAX).is_err());
+        assert!(check_limits(Input::Rectangles, &limits, [1, limits.max_texture_dimension_2d + 1], 1).is_err());
         let small = wgpu::Limits { max_storage_buffer_binding_size: 24, max_buffer_size: 256, ..limits };
-        assert!(check_limits(&small, [64, 1], 1).is_ok());
-        assert!(check_limits(&small, [65, 1], 1).is_err());
-        assert!(check_limits(&small, [1; 2], 2).is_err());
+        assert!(check_limits(Input::Rectangles, &small, [64, 1], 1).is_ok());
+        assert!(check_limits(Input::Rectangles, &small, [65, 1], 1).is_err());
+        assert!(check_limits(Input::Rectangles, &small, [1; 2], 2).is_err());
+    }
+
+    #[test]
+    fn marker_layout_covers_all_bits() {
+        assert_eq!(size_of::<PackedMarker>(), 4);
+        assert_eq!(PackedMarker::new(16383, 16383, 16), Some(PackedMarker(u32::MAX)));
+        for (x, y, side) in [(-1, 0, 1), (0, 16384, 1), (0, 0, 0), (1, 1, 17)] {
+            assert_eq!(PackedMarker::new(x, y, side), None);
+        }
     }
 
     #[test]

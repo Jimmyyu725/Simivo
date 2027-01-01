@@ -44,7 +44,7 @@ struct City {
 impl City {
     fn new(entities: usize, vehicles: usize, mode: &str) -> Result<Self, String> {
         Ok(Self {
-            population: Population::new(entities, SEED, mode != "baseline")?,
+            population: Population::new(entities, SEED, matches!(mode, "parallel" | "indexed"))?,
             traffic: Traffic::new(vehicles, SEED),
             space: Space::new(entities, vehicles, mode == "indexed"),
             vehicles,
@@ -102,7 +102,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if !(4..=5).contains(&args.len()) {
         return Err(
-            "usage: simivo-city small|medium|large baseline|parallel|indexed CYCLES NEW.csv [MIN_WALL_SECONDS]".into(),
+            "usage: simivo-city small|medium|large baseline|parallel|indexed|packed CYCLES NEW.csv [MIN_WALL_SECONDS]"
+                .into(),
         );
     }
     let (entities, vehicles) = match args[0].as_str() {
@@ -114,7 +115,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mode = args[1].as_str();
     let cycles: u64 = args[2].parse()?;
     let seconds = args.get(4).map_or(Ok(0), |s| s.parse::<u64>())?;
-    if cycles == 0 || cycles > 10000 || seconds > 86400 || !matches!(mode, "baseline" | "parallel" | "indexed") {
+    if cycles == 0
+        || cycles > 10000
+        || seconds > 86400
+        || !matches!(mode, "baseline" | "parallel" | "indexed" | "packed")
+    {
         return Err("invalid mode, cycle count or duration".into());
     }
     let mut csv = BufWriter::new(File::create_new(&args[3])?);
@@ -123,7 +128,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let gpu = Headless::new()?;
     let info = gpu.device.adapter_info();
     eprintln!("device={} backend={:?} kind={:?} size={:?}", info.name, info.backend, info.device_type, display::SIZE);
-    let mut display = Display::new(&gpu, entities, vehicles)?;
+    let mut display = Display::new(&gpu, entities, vehicles, mode == "packed")?;
     let mut city = City::new(entities, vehicles, mode)?;
     let mut schedule = Schedule::new(STEP, 1)?;
     schedule.add_module(City::step);
@@ -147,7 +152,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut verify_ns = 0;
         if tick == 1 || tick.is_multiple_of(30) {
             city.audit(tick);
-            visible = display.verify()? as i64;
+            visible = display.verify(&city.population.points)? as i64;
             verify_ns = done.elapsed().as_nanos();
         }
         let (rss, hwm) = memory_kib();
