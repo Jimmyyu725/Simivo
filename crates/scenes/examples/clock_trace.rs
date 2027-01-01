@@ -5,7 +5,9 @@ use simivo_scenes::{MAX_BATCH_STEPS, STEP, Scenario, Simulation};
 const NS: u64 = STEP.as_nanos() as u64;
 
 fn main() -> Result<(), String> {
-    println!("generation,frame,rate,elapsed_ns,scheduled_ns,published,in_flight,pending_ns,dropped,dropped_total,retired_ns");
+    println!(
+        "generation,frame,rate,elapsed_ns,scheduled_ns,published,in_flight,pending_ns,dropped,dropped_total,retired_ns"
+    );
     let scenes = [
         Scenario::Sandbox { units: 10_000 },
         Scenario::City { entities: 10_000, vehicles: 1000 },
