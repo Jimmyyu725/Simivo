@@ -14,6 +14,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod stagger;
+
 use std::fmt;
 use std::time::Duration;
 
