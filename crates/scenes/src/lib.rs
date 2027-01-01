@@ -261,21 +261,33 @@ impl Simulation {
                     s.order(to);
                     return Ok(s.selected());
                 }
-                let count = self.selected.iter().filter(|&&id| !self.actors[id].vehicle).count();
-                let mut slot = 0;
-                for &id in &self.selected {
-                    if self.actors[id].vehicle {
-                        continue;
-                    }
-                    let [x, y] = place(self.formation, to, slot, count, extent);
-                    match &mut self.engine {
-                        Engine::City(c) => c.order_move(id, simivo_spatial::Point::new(x as i32, y as i32)),
-                        Engine::Battle(b) => b.order_move(id, Pos::new(x as i32, y as i32)),
-                        Engine::Sandbox(s) => assert!(s.order_unit(id, [x, y])),
-                    }
-                    slot += 1;
+                // Selection is in ascending slot order, with City vehicles first.
+                let skip = match self.scenario {
+                    Scenario::City { vehicles, .. } => self.selected.partition_point(|&id| id < vehicles),
+                    _ => 0,
+                };
+                let ids = &self.selected[skip..];
+                if ids.is_empty() {
+                    return Ok(0);
                 }
-                Ok(slot)
+                let layout = Layout::new(self.formation, to, ids.len(), extent);
+                let targets = ids.iter().enumerate().map(|(slot, &id)| (id, layout.at(slot)));
+                match &mut self.engine {
+                    Engine::City(c) => c.order_moves(
+                        targets.map(|(id, [x, y])| (id, simivo_spatial::Point::new(x as i32, y as i32))),
+                    ),
+                    Engine::Battle(b) => {
+                        for (id, [x, y]) in targets {
+                            b.order_move(id, Pos::new(x as i32, y as i32));
+                        }
+                    }
+                    Engine::Sandbox(s) => {
+                        for (id, pos) in targets {
+                            assert!(s.order_unit(id, pos));
+                        }
+                    }
+                }
+                Ok(ids.len())
             }
             Command::Attack { target } => {
                 let Engine::Battle(b) = &mut self.engine else { return Err("attack requires battle".into()) };
@@ -312,24 +324,33 @@ impl Simulation {
 
 // Place the formation as a whole inside the map. Independently clamping
 // each member would collapse an entire row on the boundary.
-fn place(formation: Formation, center: [f32; 2], i: usize, n: usize, extent: f32) -> [f32; 2] {
-    let width = (n - 1).isqrt() + 1;
-    let columns = match formation {
-        Formation::Line => n.min(width * 4),
-        _ => width,
-    };
-    let rows = n.div_ceil(columns);
-    let gap = (extent * 0.60 / columns.max(rows) as f32).min(6.0);
-    let row = i / columns;
-    let col = i % columns;
-    let wedge = if formation == Formation::Wedge { (row as f32 - (rows - 1) as f32 * 0.5).abs() } else { 0.0 };
-    let span = [
-        (columns - 1) as f32 + if formation == Formation::Wedge { (rows - 1) as f32 * 0.5 } else { 0. },
-        (rows - 1) as f32,
-    ];
-    let offset = [col as f32 + wedge, row as f32];
-    std::array::from_fn(|axis| {
-        let half = span[axis] * gap * 0.5;
-        (center[axis].clamp(half, extent - 1. - half) + offset[axis] * gap - half).clamp(0.0, extent - 1.0)
-    })
+struct Layout {
+    columns: usize,
+    apex: Option<f32>,
+    gap: f32,
+    center: [f32; 2],
+    half: [f32; 2],
+    last: f32,
+}
+
+impl Layout {
+    fn new(formation: Formation, center: [f32; 2], n: usize, extent: f32) -> Self {
+        let width = (n - 1).isqrt() + 1;
+        let columns = if formation == Formation::Line { n.min(width * 4) } else { width };
+        let rows = n.div_ceil(columns);
+        let gap = (extent * 0.60 / columns.max(rows) as f32).min(6.0);
+        let apex = (formation == Formation::Wedge).then_some((rows - 1) as f32 * 0.5);
+        let half = [(columns - 1) as f32 + apex.unwrap_or(0.), (rows - 1) as f32].map(|span| span * gap * 0.5);
+        let last = extent - 1.0;
+        let center = std::array::from_fn(|i| center[i].clamp(half[i], last - half[i]));
+        Self { columns, apex, gap, center, half, last }
+    }
+
+    fn at(&self, slot: usize) -> [f32; 2] {
+        let row = (slot / self.columns) as f32;
+        let col = (slot % self.columns) as f32;
+        let offset = [col + self.apex.map_or(0.0, |a| (row - a).abs()), row];
+        // Retain v1 float operation order: quantizing to an integer happens later.
+        std::array::from_fn(|i| (self.center[i] + offset[i] * self.gap - self.half[i]).clamp(0.0, self.last))
+    }
 }

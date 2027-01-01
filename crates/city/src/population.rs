@@ -148,34 +148,44 @@ impl Population {
         self.orders_digest
     }
 
-    fn replace_order(&mut self, id: usize, goal: [i16; 2]) -> Option<[i16; 2]> {
+    pub fn order_move(&mut self, id: usize, to: Point) {
+        self.order_moves(std::iter::once((id, to)));
+    }
+
+    // Change the actual ECS components, acquiring the mutable query once per batch.
+    // Process repeated IDs in submission order so that "last wins" also applies
+    // to the incremental digest. Never infer entity identity from table order.
+    pub fn order_moves(&mut self, orders: impl Iterator<Item = (usize, Point)>) {
+        let ordered = &mut self.ordered;
+        let digest = &mut self.orders_digest;
+        let mut assign = |actor: &mut Resident, to: Point| {
+            let goal = [to.x.clamp(0, MAP - 1) as i16, to.y.clamp(0, MAP - 1) as i16];
+            let old = std::mem::replace(&mut actor.order, goal);
+            if old[0] >= 0 {
+                *digest ^= order_mix(actor.id, old);
+            } else {
+                *ordered += 1;
+            }
+            *digest ^= order_mix(actor.id, goal);
+        };
         if self.row_matches_id
             && let Ok(mut tables) = self.write_residents.contiguous_iter_mut(&mut self.world)
             && let Some(mut table) = tables.next()
             && table.len() == self.points.len()
             && tables.next().is_none()
         {
-            debug_assert_eq!(table[id].id, id);
-            return Some(std::mem::replace(&mut table[id].order, goal));
-        }
-        self.write_residents
-            .iter_mut(&mut self.world)
-            .find(|actor| actor.id == id)
-            .map(|mut actor| std::mem::replace(&mut actor.order, goal))
-    }
-
-    pub fn order_move(&mut self, id: usize, to: Point) {
-        if id >= self.points.len() {
+            for (id, to) in orders {
+                if let Some(actor) = table.get_mut(id) {
+                    debug_assert_eq!(actor.id, id);
+                    assign(actor, to);
+                }
+            }
             return;
         }
-        let goal = [to.x.clamp(0, MAP - 1) as i16, to.y.clamp(0, MAP - 1) as i16];
-        if let Some(old) = self.replace_order(id, goal) {
-            if old[0] >= 0 {
-                self.orders_digest ^= order_mix(id, old);
-            } else {
-                self.ordered += 1;
+        for (id, to) in orders {
+            if let Some(mut actor) = self.write_residents.iter_mut(&mut self.world).find(|a| a.id == id) {
+                assign(&mut actor, to);
             }
-            self.orders_digest ^= order_mix(id, goal);
         }
     }
 
@@ -279,6 +289,34 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn repeated_bulk_assignments_match_scattered_row_updates() {
+        let nodes = [42];
+        let mut bulk = Population::new(128, 100, &nodes, None);
+        let mut scalar = Population::new(128, 100, &nodes, None);
+        scalar.row_matches_id = false;
+        let orders = [
+            (1, Point::new(42, 919)),
+            (127, Point::new(-100, 5500)),
+            (129, Point::new(800, 250)),
+            (1, Point::new(2048, 35)),
+        ];
+        bulk.order_moves(orders.into_iter());
+        for (id, goal) in orders {
+            scalar.order_move(id, goal);
+        }
+        assert_eq!(bulk.ordered(), 2);
+        assert_eq!(bulk.orders_digest(), scalar.orders_digest());
+        for tick in 1..=60 {
+            bulk.step(tick, &nodes);
+            scalar.step(tick, &nodes);
+            assert_eq!(bulk.points, scalar.points);
+        }
+        assert_eq!(bulk.points[1], Point::new(2048, 35));
+        assert_eq!(bulk.points[127], Point::new(0, 3199));
+        bulk.verify(&nodes);
     }
 
     #[test]

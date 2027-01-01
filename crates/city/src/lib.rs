@@ -142,6 +142,12 @@ impl City {
         self.population.order_move(id, to);
     }
 
+    /// Assign pedestrian destinations in stable input order. Ignore vehicle and invalid IDs.
+    pub fn order_moves(&mut self, orders: impl IntoIterator<Item = (usize, Point)>) {
+        let pedestrians = self.vehicles..self.population.points.len();
+        self.population.order_moves(orders.into_iter().filter(|(id, _)| pedestrians.contains(id)));
+    }
+
     pub fn audit(&mut self, tick: u64) {
         self.traffic.verify();
         self.population.verify(self.traffic.nodes());
