@@ -159,3 +159,21 @@ fn all_paths_preserve_the_same_trajectory() {
         assert_eq!(run(path, 65_539, 11), expected);
     }
 }
+
+#[test]
+fn every_tick_matches_the_independent_trajectory() {
+    let mut world = World::new();
+    let count = 1027;
+    assert_eq!(world.spawn_batch((0..count).map(spawn)).count(), count as usize);
+    let pool = Arc::new(rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap());
+    let mut batch = BatchUpdate::<Position, Motion>::new(&mut world).with_pool(pool, NonZeroUsize::new(64).unwrap());
+    let mut schedule = Schedule::new(Duration::from_millis(20), 2).unwrap();
+    schedule.add_module(move |world: &mut World, tick: Tick| {
+        batch.for_each(world, |p, m| step(p, m, tick));
+    });
+    let mut audit = world.query::<(&Position, &Motion)>();
+    for n in 1..=32 {
+        schedule.run_ticks(&mut world, 1).unwrap();
+        verify(audit.iter(&world).map(|(p, m)| (*p, *m)), count, n);
+    }
+}

@@ -23,7 +23,8 @@ pub struct BatchStats {
     pub fallback: usize,
 }
 
-/// A reusable query over all entities with both `A` (written) and `B` (read).
+/// A reusable query over entities with both `A` (written) and `B` (read).
+/// It respects Bevy's default query filters, including exclusion of disabled entities.
 ///
 /// Each invocation marks **all** matched `A`s as changed, including when the
 /// callback does nothing. Use a normal Bevy query for conditional writes.

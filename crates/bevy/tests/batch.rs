@@ -65,3 +65,38 @@ fn sparse_storage_falls_back_without_skipping_or_double_visiting() {
     assert_eq!(stats, BatchStats { fallback: 1, ..Default::default() });
     assert_eq!(world.get::<Counter>(id).unwrap().0, 14);
 }
+
+#[test]
+fn disabled_rows_are_excluded_until_reenabled() {
+    use simivo_bevy::ecs::entity_disabling::Disabled;
+    let mut world = World::new();
+    let id = world.spawn((Counter(0), Increment(3), Disabled)).id();
+    let mut update = BatchUpdate::<Counter, Increment>::new(&mut world);
+    assert_eq!(update.for_each(&mut world, increment), BatchStats::default());
+    world.entity_mut(id).remove::<Disabled>();
+    update.for_each(&mut world, increment);
+    assert_eq!(world.get::<Counter>(id).unwrap().0, 3);
+}
+
+#[test]
+fn chunk_cutoff_and_pool_membership() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let rows = NonZeroUsize::new(16_384).unwrap();
+    let mut world = World::new();
+    assert_eq!(world.spawn_batch((0..32_767).map(|i| (Counter(i), Increment(1)))).count(), 32_767);
+    let pool = Arc::new(rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap());
+    let mut update = BatchUpdate::<Counter, Increment>::new(&mut world).with_pool(pool.clone(), rows);
+    assert_eq!(update.for_each(&mut world, increment).serial, 32_767);
+    world.spawn((Counter(0), Increment(1)));
+    let mask = AtomicUsize::new(0);
+    let stats = update.for_each(&mut world, |a, b| {
+        let index = pool.current_thread_index().expect("not running on the supplied pool");
+        mask.fetch_or(1 << index, Ordering::Relaxed);
+        increment(a, b);
+    });
+    assert_eq!(stats.parallel, 32_768);
+    assert_ne!(mask.into_inner(), 0);
+    let single = Arc::new(rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap());
+    let mut update = BatchUpdate::<Counter, Increment>::new(&mut world).with_pool(single, rows);
+    assert_eq!(update.for_each(&mut world, increment).serial, 32_768);
+}
