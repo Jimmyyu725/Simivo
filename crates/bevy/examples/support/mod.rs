@@ -4,7 +4,7 @@ use simivo_bevy::*;
 use std::sync::Arc;
 
 pub const RADIUS: f64 = 50_000.0;
-struct Surface;
+pub struct Surface;
 impl Relief for Surface {
     fn height(&self, _: usize, dir: DVec3, _: f64) -> f64 {
         100.0 * dir.y * dir.z

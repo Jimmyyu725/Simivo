@@ -1,7 +1,7 @@
 //! Unified Simivo prelude for single-dependency application code.
 //!
 //! Importing `simivo::prelude::*` exposes stable math types, high-level orbital and camera APIs,
-//! foundational terrain traits, and feature-gated integration types without requiring callers to
+//! foundational terrain traits, and the optional headless runtime without requiring callers to
 //! depend directly on `glam` or Bevy crates.
 //!
 //! With another engine's prelude in scope, import `simivo::core::Schedule` explicitly
@@ -28,6 +28,8 @@ pub use crate::camera::{CameraError, CameraFrame, CameraRig, Lens, ProjectedPoin
 // Planetary terrain core descriptors.
 pub use crate::planet::{Relief, Skin, Stone, tree::Globe};
 
-// Feature-gated Bevy planet streaming integration.
+// Low-level ECS and plugin types stay under simivo::bevy.
 #[cfg(feature = "bevy")]
-pub use crate::bevy::{LodStats, PlanetLodPlugin, PlanetStreaming, PlanetTile, PlanetView};
+pub use crate::runtime::{
+    PlanetConfig, PlanetError, PlanetFrame, PlanetRuntime, PlanetSea, PlanetStats, PlanetWorkers, TerrainTile,
+};

@@ -75,3 +75,11 @@ between snapshots using `frame.remainder` divided by `simulation.step_duration()
 When an outer runtime already issues fixed ticks, call `run_ticks` directly
 rather than accumulating the same time twice. Keep loading and rendering outside
 the tick loop so asynchronous completion order does not determine simulation input.
+
+## From simulation to terrain
+
+The [composition test](../tests/composition.rs) advances an orbit on fixed ticks, creates a
+camera from the resulting state and then streams terrain through the [planet runtime](ADAPTER.md).
+The runtime accepts a native `CameraFrame` without exposing a world, assets or ECS entities.
+Disable default features to keep only the simulation and camera part of this path, without Bevy
+or wgpu. An application with its own Bevy schedule can use the [plugin directly](../BEVY.md).

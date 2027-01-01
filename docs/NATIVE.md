@@ -34,12 +34,13 @@ and floating-origin rebasing without importing `glam` or Bevy crates directly.
 
 | Module | Contents |
 | --- | --- |
-| `simivo::prelude` | Curated single-import surface for math, high-level orbit/camera types, terrain descriptors, and optional Bevy planet views |
+| `simivo::prelude` | Curated single-import surface for math, high-level orbit/camera types, terrain descriptors, and the optional planet runtime |
 | `simivo::core` | Standard-library-only scheduler: `Schedule`, `Module`, `Tick`, `ScheduleError`, `AdvanceReport` |
 | `simivo::math` | Stable `glam` vector/matrix/quaternion re-exports (`DVec3`, `Vec3`, `Mat4`, `DQuat`, etc.), `rebase`, and `FloatingOrigin` |
 | `simivo::orbit` | All low-level `simivo-orbit` items plus validated `Orbit`, `OrbitState`, `Maneuver`, `Transfer`, `EscapeTrajectory`, `OrbitError` |
 | `simivo::camera` | All low-level `simivo-camera` items plus validated `CameraRig`, `CameraFrame`, `ProjectedPoint`, `WorldRay`, `CameraError` |
 | `simivo::planet` | Cubed-sphere terrain streaming (`Globe`, `Relief`, `Skin`, `Stone`, `cube`, `tree`, `folds`, `noise`) |
+| `simivo::runtime` | [Headless planet streaming](ADAPTER.md) via `PlanetRuntime` and `CameraFrame` (default features) |
 | `simivo::bevy` | Optional (`feature = "bevy"`) Bevy ECS integration (`PlanetLodPlugin`, `PlanetView`, `LodStats`) |
 | `simivo::gpu` | Optional (`feature = "gpu"`) headless wgpu device, RGBA8 readback, and GPU pass `Clock` |
 

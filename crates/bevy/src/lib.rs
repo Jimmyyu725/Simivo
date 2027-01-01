@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
-//! One camera-relative planet. Add a material to newly spawned PlanetTile entities.
+//! One camera-relative planet, in two forms.
+//!
+//! [`PlanetRuntime`] runs it alone, without a window and without any Bevy code in the host. An application with its own
+//! Bevy app adds [`PlanetLodPlugin`] instead, and a material to newly spawned [`PlanetTile`] entities.
 
 use bevy_app::{App, Plugin, Update};
 use bevy_asset::{Assets, Handle, RenderAssetUsages};
@@ -16,8 +19,12 @@ use std::sync::Arc;
 pub mod gpu;
 #[cfg(feature = "render")]
 pub mod graph;
+mod runtime;
 
 pub use rayon::ThreadPool;
+pub use runtime::{
+    PlanetConfig, PlanetError, PlanetFrame, PlanetRuntime, PlanetSea, PlanetStats, PlanetWorkers, TerrainTile,
+};
 pub use simivo_planet::{Relief, Skin, Stone, cube::Node, tree::Globe};
 
 // Re-export the exact crates used by the plugin so hosts can share all the

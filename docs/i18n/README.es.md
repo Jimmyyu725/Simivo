@@ -12,7 +12,7 @@
 
 </div>
 
-[Arquitectura](../../docs/ARCHITECTURE.md) · [API nativa](../../docs/NATIVE.md) (EN)
+[Arquitectura](../../docs/ARCHITECTURE.md) · [API nativa](../../docs/NATIVE.md) · [Simulación planetaria](../../docs/ADAPTER.md) (EN)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | Feature | Por defecto | Habilita |
 | --- | --- | --- |
-| `bevy` | Sí | `simivo::bevy` (`PlanetLodPlugin` + reexportaciones del runtime embebido de Bevy) |
+| `bevy` | Sí | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin` + reexportaciones del runtime embebido de Bevy) |
 | `gpu` | No | `simivo::gpu` (lectura `wgpu` headless y `Clock` de tiempos GPU) |
 | `render` | No | `bevy` + `gpu` + [adaptador de grafo de render](../../crates/bevy/src/graph.rs) (`RenderHost`) y [utilidades de dispositivo compartido](../../crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### Inicio rápido
 
-Ejecuta el ejemplo nativo sin Bevy y después simula un sobrevuelo planetario con el motor integrado. Ninguno abre una ventana.
+Prueba tres ejemplos sin ventana: transferencia orbital sin Bevy, descenso al terreno con `PlanetRuntime` y sobrevuelo con el plugin.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

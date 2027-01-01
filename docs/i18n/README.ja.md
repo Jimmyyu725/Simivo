@@ -12,7 +12,7 @@
 
 </div>
 
-[アーキテクチャ](../../docs/ARCHITECTURE.md) · [ネイティブ API](../../docs/NATIVE.md) (EN)
+[アーキテクチャ](../../docs/ARCHITECTURE.md) · [ネイティブ API](../../docs/NATIVE.md) · [惑星ランタイム](../../docs/ADAPTER.md) (EN)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | フィーチャー | デフォルト | 有効になる機能 |
 | --- | --- | --- |
-| `bevy` | 有効 | `simivo::bevy`（`PlanetLodPlugin` と組み込み Bevy ランタイムの再エクスポート） |
+| `bevy` | 有効 | `simivo::runtime::PlanetRuntime` + `simivo::bevy`（`PlanetLodPlugin` と組み込み Bevy ランタイムの再エクスポート） |
 | `gpu` | 無効 | `simivo::gpu`（ヘッドレス `wgpu` リードバックおよび GPU パス `Clock`） |
 | `render` | 無効 | `bevy` + `gpu` + [レンダーグラフアダプタ](../../crates/bevy/src/graph.rs)（`RenderHost`）および[共有デバイスヘルパー](../../crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### クイックスタート
 
-まず Bevy を使わないネイティブのサンプルを実行し、次に組み込みランタイムで惑星フライバイを試します。どちらもウィンドウは開きません。
+ウィンドウを開かずに、Bevy なしの軌道遷移、`PlanetRuntime` を使った地表への降下、プラグインを直接使った惑星フライバイを順に試せます。
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

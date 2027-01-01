@@ -24,7 +24,10 @@ The embedded tree includes the Bevy 0.20.0-dev umbrella crate, 67 direct crate d
 
 ## Host Integration
 
-When you only need Simivo's runtime surface, import `app`, `ecs`, `asset`, `math`, `mesh`, `camera`, and `transform` directly from `simivo::bevy`. Enabling the `render` feature also exposes `light`, `render`, and the graphics helpers. See the [single-dependency example](examples/embedded.rs).
+If you need terrain but do not own a Bevy app, use [PlanetRuntime](docs/ADAPTER.md)
+through `simivo::prelude`. It owns the ECS, asset storage and streaming plugin internally.
+
+If you need direct access to the underlying engine, import `app`, `ecs`, `asset`, `math`, `mesh`, `camera`, and `transform` directly from `simivo::bevy`. Enabling the `render` feature also exposes `light`, `render`, and the graphics helpers. See the [single-dependency example](examples/embedded.rs).
 
 When your host needs Bevy derive macros, the full `bevy` umbrella crate, or additional components, declare both dependencies from the same Simivo repository. Below is a minimal headless configuration:
 

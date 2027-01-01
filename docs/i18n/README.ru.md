@@ -12,7 +12,7 @@
 
 </div>
 
-[Архитектура](../../docs/ARCHITECTURE.md) · [Нативный API](../../docs/NATIVE.md) (EN)
+[Архитектура](../../docs/ARCHITECTURE.md) · [Нативный API](../../docs/NATIVE.md) · [Моделирование планеты](../../docs/ADAPTER.md) (EN)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | Флаг | По умолчанию | Включает |
 | --- | --- | --- |
-| `bevy` | Да | `simivo::bevy` (`PlanetLodPlugin` и реэкспорт встроенного рантайма Bevy) |
+| `bevy` | Да | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin` и реэкспорт встроенного рантайма Bevy) |
 | `gpu` | Нет | `simivo::gpu` (headless-чтение `wgpu` и таймер `Clock` для проходов GPU) |
 | `render` | Нет | `bevy` + `gpu` + [адаптер графа рендера](../../crates/bevy/src/graph.rs) (`RenderHost`) и [утилиты общего устройства](../../crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### Быстрый старт
 
-Запустите нативный пример без Bevy, а затем смоделируйте пролёт мимо планеты со встроенным движком. Оба примера работают без окна.
+Три примера без окна: орбитальный перелёт без Bevy, спуск к поверхности с `PlanetRuntime` и пролёт мимо планеты с использованием плагина напрямую.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

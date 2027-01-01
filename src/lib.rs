@@ -2,6 +2,7 @@
 //!
 //! The simulation modules work without a window or GPU. Start from [`prelude`] and [`math`] for a
 //! single-dependency native workflow that does not require importing `glam` or Bevy directly.
+//! With the default `bevy` feature, `runtime::PlanetRuntime` owns its private app.
 //! Enable `render` for the Bevy render graph, timestamp recording and readback helpers.
 //!
 //! ```
@@ -32,6 +33,8 @@ pub mod camera;
 pub mod math;
 pub mod orbit;
 pub mod prelude;
+#[cfg(feature = "bevy")]
+pub mod runtime;
 
 #[cfg(feature = "bevy")]
 pub use simivo_bevy as bevy;
@@ -52,3 +55,7 @@ mod architecture {}
 #[cfg(doctest)]
 #[doc = include_str!("../docs/NATIVE.md")]
 mod native_guide {}
+
+#[cfg(all(doctest, feature = "bevy"))]
+#[doc = include_str!("../docs/ADAPTER.md")]
+mod adapter_guide {}

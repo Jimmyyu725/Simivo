@@ -12,7 +12,7 @@
 
 </div>
 
-[البنية](../../docs/ARCHITECTURE.md) · [واجهة البرمجة الأصلية](../../docs/NATIVE.md) (EN)
+[البنية](../../docs/ARCHITECTURE.md) · [واجهة البرمجة الأصلية](../../docs/NATIVE.md) · [بيئة محاكاة الكواكب](../../docs/ADAPTER.md) (EN)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | الميزة | افتراضيًا | تفعّل |
 | --- | --- | --- |
-| `bevy` | نعم | `simivo::bevy` (`PlanetLodPlugin` وإعادة تصدير بيئة تشغيل Bevy المضمّنة) |
+| `bevy` | نعم | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin` وإعادة تصدير بيئة تشغيل Bevy المضمّنة) |
 | `gpu` | لا | `simivo::gpu` (قراءة `wgpu` دون واجهة وساعة توقيت GPU `Clock`) |
 | `render` | لا | `bevy` + `gpu` + [محوّل مخطط التصيير](../../crates/bevy/src/graph.rs) (`RenderHost`) و[أدوات الجهاز المشترك](../../crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### البدء السريع
 
-شغّل المثال الأصلي من دون Bevy أولًا، ثم حاكِ التحليق قرب كوكب باستخدام المحرك المدمج. يعمل المثالان من دون فتح نافذة.
+جرّب ثلاثة أمثلة من دون نوافذ: انتقال مداري من دون Bevy، وهبوط نحو السطح باستخدام `PlanetRuntime`، وتحليق قرب كوكب باستخدام الإضافة مباشرةً.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

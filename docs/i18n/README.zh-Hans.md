@@ -12,7 +12,7 @@
 
 </div>
 
-[模块架构](../../docs/ARCHITECTURE.md) · [原生 API](../../docs/NATIVE.md) (EN)
+[模块架构](../../docs/ARCHITECTURE.md) · [原生 API](../../docs/NATIVE.md) · [行星运行时](../../docs/ADAPTER.md) (EN)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | 功能开关 | 默认开启 | 说明 |
 | --- | --- | --- |
-| `bevy` | 是 | 启用 `simivo::bevy`（`PlanetLodPlugin` 与内置 Bevy 运行时导出） |
+| `bevy` | 是 | 启用 `simivo::runtime::PlanetRuntime` + `simivo::bevy`（`PlanetLodPlugin` 与内置 Bevy 运行时导出） |
 | `gpu` | 否 | 启用 `simivo::gpu`（离屏 `wgpu` 读回与 GPU 分阶段 `Clock`） |
 | `render` | 否 | 同时启用 `bevy`、`gpu`、[渲染图适配器](../../crates/bevy/src/graph.rs)（`RenderHost`）与[共享设备接口](../../crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### 快速开始
 
-先运行不依赖 Bevy 的原生示例，再用内置运行时模拟行星飞掠。两个示例都不打开窗口。
+三个示例都不打开窗口：先在不依赖 Bevy 的情况下计算轨道转移，再用 `PlanetRuntime` 观察地形，最后直接用插件模拟行星飞掠。
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

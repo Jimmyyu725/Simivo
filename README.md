@@ -12,7 +12,7 @@
 
 </div>
 
-[Architecture](docs/ARCHITECTURE.md) · [Native API](docs/NATIVE.md)
+[Architecture](docs/ARCHITECTURE.md) · [Native API](docs/NATIVE.md) · [Planet runtime](docs/ADAPTER.md)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | Feature | Default | Enables |
 | --- | --- | --- |
-| `bevy` | Yes | `simivo::bevy` (`PlanetLodPlugin` + embedded Bevy runtime re-exports) |
+| `bevy` | Yes | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin` + embedded Bevy runtime re-exports) |
 | `gpu` | No | `simivo::gpu` (headless `wgpu` readback and GPU pass `Clock`) |
 | `render` | No | `bevy` + `gpu` + [render graph adapter](crates/bevy/src/graph.rs) (`RenderHost`) and [shared-device helpers](crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### Quick Start
 
-Run the native example without Bevy, then fly past a planet using the embedded runtime. Neither example opens a window.
+Try three examples without a window: a native mission without Bevy, a terrain descent using `PlanetRuntime`, and a flyby using the plugin directly.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

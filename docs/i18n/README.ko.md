@@ -12,7 +12,7 @@
 
 </div>
 
-[모듈 구조](../../docs/ARCHITECTURE.md) · [네이티브 API](../../docs/NATIVE.md) (EN)
+[모듈 구조](../../docs/ARCHITECTURE.md) · [네이티브 API](../../docs/NATIVE.md) · [행성 런타임](../../docs/ADAPTER.md) (EN)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | 피처 | 기본값 | 활성화 항목 |
 | --- | --- | --- |
-| `bevy` | 켜짐 | `simivo::bevy` (`PlanetLodPlugin` 및 내장 Bevy 런타임 재내보내기) |
+| `bevy` | 켜짐 | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin` 및 내장 Bevy 런타임 재내보내기) |
 | `gpu` | 꺼짐 | `simivo::gpu` (헤드리스 `wgpu` 리드백 및 GPU 패스 `Clock`) |
 | `render` | 꺼짐 | `bevy` + `gpu` + [렌더 그래프 어댑터](../../crates/bevy/src/graph.rs)(`RenderHost`) 및 [공유 디바이스 헬퍼](../../crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### 빠른 시작
 
-먼저 Bevy 없이 네이티브 예제를 실행한 후 내장 런타임으로 행성 근접 비행을 시뮬레이션합니다. 두 예제 모두 창을 열지 않습니다.
+창을 열지 않는 세 예제입니다. Bevy 없이 궤도 전이를 계산하고, `PlanetRuntime`으로 지표면까지 하강한 뒤, 플러그인으로 행성 근접 비행을 시뮬레이션합니다.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 

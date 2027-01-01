@@ -12,7 +12,7 @@
 
 </div>
 
-[Architektur](../../docs/ARCHITECTURE.md) · [Native API](../../docs/NATIVE.md) (EN)
+[Architektur](../../docs/ARCHITECTURE.md) · [Native API](../../docs/NATIVE.md) · [Planetenlaufzeit](../../docs/ADAPTER.md) (EN)
 
 ---
 
@@ -54,7 +54,7 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | Feature | Standard | Aktiviert |
 | --- | --- | --- |
-| `bevy` | Ja | `simivo::bevy` (`PlanetLodPlugin` + Re-Exports der eingebetteten Bevy-Runtime) |
+| `bevy` | Ja | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin` + Re-Exports der eingebetteten Bevy-Runtime) |
 | `gpu` | Nein | `simivo::gpu` (Headless-`wgpu`-Readback und GPU-Pass-`Clock`) |
 | `render` | Nein | `bevy` + `gpu` + [Render-Graph-Adapter](../../crates/bevy/src/graph.rs) (`RenderHost`) und [Shared-Device-Helfer](../../crates/bevy/src/gpu.rs) |
 
@@ -75,12 +75,13 @@ fn main() {
 
 ### Schnellstart
 
-Führe zuerst das native Beispiel ohne Bevy aus, danach den Vorbeiflug an einem Planeten mit der eingebetteten Laufzeitumgebung. Beide Beispiele laufen ohne Fenster.
+Drei Beispiele ohne Fenster: ein Bahnwechsel ohne Bevy, ein Sinkflug mit `PlanetRuntime` und ein Vorbeiflug direkt mit dem Plugin.
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
 cd Simivo
 cargo run --locked --no-default-features --example native
+cargo run --locked -p simivo-bevy --example headless
 cargo run --locked -p simivo-bevy --example flyby
 ```
 
