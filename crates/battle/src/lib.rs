@@ -115,6 +115,7 @@ pub struct Frame {
 pub struct Battle {
     scene: Scene,
     side: usize,
+    legacy: bool,
     paths: path::Paths,
     roster: roster::Roster,
     movement: movement::Movement,
@@ -150,6 +151,14 @@ fn hash_unit(mut hash: u64, u: &Unit) -> u64 {
 
 impl Battle {
     pub fn new(scene: Scene, side: usize) -> Self {
+        Self::with_mode(scene, side, false)
+    }
+
+    pub fn new_legacy(scene: Scene, side: usize) -> Self {
+        Self::with_mode(scene, side, true)
+    }
+
+    fn with_mode(scene: Scene, side: usize, legacy: bool) -> Self {
         let paths = path::Paths::new(scene);
         let roster = roster::Roster::new(scene, side, &paths);
         let mut fog = fog::Fog::new();
@@ -157,6 +166,7 @@ impl Battle {
         let mut battle = Self {
             scene,
             side,
+            legacy,
             paths,
             roster,
             movement: movement::Movement::new(),
@@ -225,42 +235,47 @@ impl Battle {
         if self.orders.is_empty() {
             self.orders.resize(self.roster.units.len(), None);
         }
+        self.movement.cancel_regroup(id);
         if self.orders[id].replace(order).is_none() {
             self.active_orders += 1;
         }
     }
 
     fn prune_orders(&mut self) {
-        if self.active_orders == 0 {
-            return;
-        }
         let units = &self.roster.units;
-        for (id, slot) in self.orders.iter_mut().enumerate() {
-            let keep = match *slot {
-                None => continue,
-                Some(Order::Move { actor_gen, .. }) => units[id].alive() && units[id].gen_id == actor_gen,
-                Some(Order::Attack { actor_gen, target, target_gen, last_seen }) => {
-                    units[id].alive()
-                        && units[id].gen_id == actor_gen
-                        && units.get(target).is_some_and(|v| {
-                            if !v.alive() || v.gen_id != target_gen || v.team == units[id].team {
-                                return false;
-                            }
-                            // Do not steer using live coordinates after losing sight.
-                            *slot = Some(if self.fog.visible(units[id].team, v.pos) {
-                                Order::Attack { actor_gen, target, target_gen, last_seen: v.pos }
-                            } else {
-                                Order::Move { actor_gen, goal: last_seen }
-                            });
-                            true
-                        })
+        if self.active_orders > 0 {
+            for (id, slot) in self.orders.iter_mut().enumerate() {
+                let keep = match *slot {
+                    None => continue,
+                    Some(Order::Move { actor_gen, .. }) => units[id].alive() && units[id].gen_id == actor_gen,
+                    Some(Order::Attack { actor_gen, target, target_gen, last_seen }) => {
+                        units[id].alive()
+                            && units[id].gen_id == actor_gen
+                            && units.get(target).is_some_and(|v| {
+                                if !v.alive() || v.gen_id != target_gen || v.team == units[id].team {
+                                    if !self.legacy {
+                                        // Regroup is transient motion state, not a reused attack or move order.
+                                        self.movement.begin_regroup(self.scene, &self.paths, id, units);
+                                    }
+                                    return false;
+                                }
+                                // Do not steer using live coordinates after losing sight.
+                                *slot = Some(if self.fog.visible(units[id].team, v.pos) {
+                                    Order::Attack { actor_gen, target, target_gen, last_seen: v.pos }
+                                } else {
+                                    Order::Move { actor_gen, goal: last_seen }
+                                });
+                                true
+                            })
+                    }
+                };
+                if !keep {
+                    *slot = None;
+                    self.active_orders -= 1;
                 }
-            };
-            if !keep {
-                *slot = None;
-                self.active_orders -= 1;
             }
         }
+        self.movement.prune_regroups(units);
     }
 
     fn hash_orders(&self, mut hash: u64) -> u64 {
@@ -290,6 +305,9 @@ impl Battle {
         }
         if self.active_orders > 0 {
             hash = self.hash_orders(hash);
+        }
+        if self.movement.active_regroups() > 0 {
+            hash = self.movement.hash_regroups(hash, &self.roster.units);
         }
         hash
     }
@@ -337,6 +355,10 @@ impl Battle {
         }
         if self.active_orders > 0 {
             hash = self.hash_orders(hash);
+        }
+        debug_assert!(!self.legacy || self.movement.active_regroups() == 0);
+        if self.movement.active_regroups() > 0 {
+            hash = self.movement.hash_regroups(hash, &self.roster.units);
         }
         for team in 0..2 {
             assert_eq!(f.alive[team] + f.deaths[team], self.frame.alive[team] + f.respawns[team]);
@@ -584,5 +606,327 @@ mod tests {
         assert!(b2.units()[actor].alive());
         assert_eq!(b2.units()[actor].gen_id, 1);
         assert!(b2.orders[actor].is_none());
+    }
+
+    fn park_dense_arena(b: &mut Battle) {
+        let side = b.side;
+        for i in 0..2 * side {
+            let p = Pos::new(50 + i as i32 * 15, if i < side { 100 } else { 1900 });
+            b.roster.units[i].pos = p;
+            b.roster.units[i].aim = p;
+            b.roster.units[i].cooldown = 1000;
+            b.order_move(i, p);
+        }
+    }
+
+    fn setup_dense_duel(b: &mut Battle, attacker: usize, start: Pos, enemy: usize, enemy_pos: Pos) {
+        park_dense_arena(b);
+        b.roster.units[attacker].pos = start;
+        b.roster.units[attacker].aim = start;
+        b.roster.units[attacker].cooldown = 0;
+        b.roster.units[enemy].pos = enemy_pos;
+        b.roster.units[enemy].aim = enemy_pos;
+        b.roster.units[enemy].hp = 25;
+        b.roster.units[enemy].cooldown = 1000;
+        b.order_move(enemy, enemy_pos);
+        b.fog.update(&b.roster.units, 0);
+        b.order_attack(attacker, enemy);
+        assert!(matches!(b.orders[attacker], Some(Order::Attack { target, .. }) if target == enemy));
+    }
+
+    #[test]
+    fn unordered_new_and_legacy_match_identically() {
+        for scene in [Scene::Dense, Scene::Dispersed] {
+            let mut modern = Battle::new(scene, 32);
+            let mut legacy = Battle::new_legacy(scene, 32);
+            assert_eq!(modern.frame().hash, legacy.frame().hash);
+            for t in 1..=120 {
+                modern.step(tick(t));
+                legacy.step(tick(t));
+                assert_eq!(modern.frame().hash, legacy.frame().hash);
+                assert_eq!(modern.movement.active_regroups(), 0);
+                assert_eq!(legacy.movement.active_regroups(), 0);
+                for (a, b) in modern.units().iter().zip(legacy.units()) {
+                    assert_eq!(a.pos, b.pos);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wall_crossing_kill_regroups_bidirectionally_while_legacy_stalls() {
+        // Cover both teams and both wall geometries: y=1024 faces a gap; y=1316 faces solid wall row 82.
+        let cases = [
+            (0_usize, Pos::new(1060, 1024), 16_usize, Pos::new(1180, 1024), Pos::new(1002, 1024), false),
+            (1_usize, Pos::new(1060, 1316), 16_usize, Pos::new(1180, 1316), Pos::new(1000, 1316), true),
+            (16_usize, Pos::new(964, 1024), 0_usize, Pos::new(844, 1024), Pos::new(1046, 1024), false),
+            (17_usize, Pos::new(964, 1316), 0_usize, Pos::new(844, 1316), Pos::new(1048, 1316), true),
+        ];
+        for (attacker, start, enemy, enemy_pos, goal, solid_wall) in cases {
+            let mut modern = Battle::new(Scene::Dense, 16);
+            let mut legacy = Battle::new_legacy(Scene::Dense, 16);
+            setup_dense_duel(&mut modern, attacker, start, enemy, enemy_pos);
+            setup_dense_duel(&mut legacy, attacker, start, enemy, enemy_pos);
+
+            let mut kill_tick = None;
+            for t in 1..=300 {
+                modern.step(tick(t));
+                legacy.step(tick(t));
+                if kill_tick.is_none() {
+                    if !modern.units()[enemy].alive() {
+                        kill_tick = Some(t);
+                        assert!(!legacy.units()[enemy].alive());
+                        assert_eq!(modern.units()[attacker].pos, legacy.units()[attacker].pos);
+                        assert!(modern.orders[attacker].is_none());
+                        assert!(legacy.orders[attacker].is_none());
+                        assert!(modern.movement.is_regrouping(attacker, &modern.units()[attacker]));
+                        assert!(!legacy.movement.is_regrouping(attacker, &legacy.units()[attacker]));
+                        assert_ne!(modern.frame().hash, legacy.frame().hash);
+                    } else {
+                        assert_eq!(modern.frame().hash, legacy.frame().hash);
+                        assert_eq!(modern.units()[attacker].pos, legacy.units()[attacker].pos);
+                    }
+                }
+                for b in [&mut modern, &mut legacy] {
+                    if b.units()[enemy].gen_id > 0 && b.orders[enemy].is_none() {
+                        let away = Pos::new(1990, 1990);
+                        b.roster.units[enemy].pos = away;
+                        b.roster.units[enemy].aim = away;
+                        b.roster.units[enemy].cooldown = 1000;
+                        b.order_move(enemy, away);
+                    }
+                }
+            }
+            assert!(kill_tick.is_some(), "attacker {attacker} should kill enemy {enemy}");
+            assert_eq!(modern.units()[attacker].pos, goal);
+            assert!(modern.orders[attacker].is_none());
+            assert!(!modern.movement.is_regrouping(attacker, &modern.units()[attacker]));
+            assert_eq!(modern.movement.active_regroups(), 0);
+            if solid_wall {
+                let team = legacy.units()[attacker].team;
+                assert!(!legacy.paths.on_home_side(team, 0, legacy.units()[attacker].pos));
+            }
+        }
+    }
+
+    #[test]
+    fn regroup_handles_crowded_wall_pack_and_dispersed_cross_sector() {
+        // Crowded pack of 8 Team 0 units behind solid wall row 82 kills one enemy and all regroup cleanly.
+        let mut dense = Battle::new(Scene::Dense, 16);
+        park_dense_arena(&mut dense);
+        for (i, unit) in dense.roster.units[..8].iter_mut().enumerate() {
+            let p = Pos::new(1060 + (i as i32 % 4) * 3, 1314 + (i as i32 / 4) * 4);
+            unit.pos = p;
+            unit.aim = p;
+            unit.cooldown = 0;
+        }
+        let enemy = 16;
+        let enemy_pos = Pos::new(1170, 1316);
+        dense.roster.units[enemy].pos = enemy_pos;
+        dense.roster.units[enemy].aim = enemy_pos;
+        dense.roster.units[enemy].hp = 25;
+        dense.roster.units[enemy].cooldown = 1000;
+        dense.order_move(enemy, enemy_pos);
+        dense.fog.update(&dense.roster.units, 0);
+        for i in 0..8 {
+            dense.order_attack(i, enemy);
+            assert!(matches!(dense.orders[i], Some(Order::Attack { target, .. }) if target == enemy));
+        }
+        let mut killed = false;
+        for t in 1..=500 {
+            dense.step(tick(t));
+            if !killed && !dense.units()[enemy].alive() {
+                killed = true;
+                for i in 0..8 {
+                    assert!(dense.orders[i].is_none());
+                    assert!(dense.movement.is_regrouping(i, &dense.units()[i]));
+                }
+            }
+            if dense.units()[enemy].gen_id > 0 && dense.orders[enemy].is_none() {
+                let away = Pos::new(1990, 1990);
+                dense.roster.units[enemy].pos = away;
+                dense.roster.units[enemy].aim = away;
+                dense.roster.units[enemy].cooldown = 1000;
+                dense.order_move(enemy, away);
+            }
+        }
+        assert!(killed);
+        assert_eq!(dense.movement.active_regroups(), 0);
+        for (i, &u) in dense.units()[..8].iter().enumerate() {
+            assert!(u.alive() && u.gen_id == 0);
+            assert!(dense.paths.on_home_side(u.team, u.sector, u.pos));
+            assert!(!dense.movement.is_regrouping(i, &u));
+        }
+
+        // Dispersed: Team 0 unit from sector 1 stranded in sector 0 (x < home sector wall) and
+        // Team 1 unit from sector 0 stranded left of its wall both regroup back to their home formations.
+        for (attacker, start, enemy_id, epos, goal) in [
+            (1_usize, Pos::new(236, 288), 17_usize, Pos::new(136, 288), Pos::new(746, 256)),
+            (16_usize, Pos::new(236, 288), 0_usize, Pos::new(136, 288), Pos::new(278, 256)),
+        ] {
+            let mut b = Battle::new(Scene::Dispersed, 16);
+            for i in 0..32 {
+                let p = Pos::new(1320 + (i as i32 % 16) * 10, if i < 16 { 1950 } else { 1550 });
+                b.roster.units[i].pos = p;
+                b.roster.units[i].aim = p;
+                b.roster.units[i].cooldown = 1000;
+                b.order_move(i, p);
+            }
+            b.roster.units[attacker].pos = start;
+            b.roster.units[attacker].aim = start;
+            b.roster.units[attacker].cooldown = 0;
+            b.roster.units[enemy_id].pos = epos;
+            b.roster.units[enemy_id].aim = epos;
+            b.roster.units[enemy_id].hp = 25;
+            b.roster.units[enemy_id].cooldown = 1000;
+            b.order_move(enemy_id, epos);
+            b.fog.update(&b.roster.units, 0);
+            b.order_attack(attacker, enemy_id);
+            assert!(matches!(b.orders[attacker], Some(Order::Attack { target, .. }) if target == enemy_id));
+            let mut died = false;
+            for t in 1..=350 {
+                b.step(tick(t));
+                if !died && !b.units()[enemy_id].alive() {
+                    died = true;
+                    assert!(b.orders[attacker].is_none());
+                    assert!(b.movement.is_regrouping(attacker, &b.units()[attacker]));
+                }
+                if b.units()[enemy_id].gen_id > 0 && b.orders[enemy_id].is_none() {
+                    let away = Pos::new(1950, 1950);
+                    b.roster.units[enemy_id].pos = away;
+                    b.roster.units[enemy_id].aim = away;
+                    b.roster.units[enemy_id].cooldown = 1000;
+                    b.order_move(enemy_id, away);
+                }
+            }
+            assert!(died);
+            let u = b.units()[attacker];
+            assert_eq!(u.pos, goal);
+            assert!(b.paths.on_home_side(u.team, u.sector, u.pos));
+            assert_eq!(b.movement.active_regroups(), 0);
+        }
+    }
+
+    #[test]
+    fn regroup_clears_on_order_change_death_and_respawn_and_preserves_lost_sight() {
+        // 1) Order change cancels regroup and updates hash; rejected orders leave regroup intact.
+        let mut b = Battle::new(Scene::Dense, 16);
+        setup_dense_duel(&mut b, 1, Pos::new(1060, 1316), 16, Pos::new(1180, 1316));
+        let mut kill_tick = 0;
+        for t in 1..=80 {
+            b.step(tick(t));
+            if !b.units()[16].alive() {
+                kill_tick = t;
+                break;
+            }
+        }
+        assert!(kill_tick > 0);
+        assert!(b.movement.is_regrouping(1, &b.units()[1]));
+        let hash_regrouping = b.state_hash();
+        // Hidden enemy, friendly unit, and self-target are rejected and must preserve regroup.
+        b.order_attack(1, 17);
+        b.order_attack(1, 0);
+        b.order_attack(1, 1);
+        assert!(b.movement.is_regrouping(1, &b.units()[1]));
+        assert_eq!(b.state_hash(), hash_regrouping);
+
+        b.order_move(1, Pos::new(1400, 1316));
+        assert!(!b.movement.is_regrouping(1, &b.units()[1]));
+        assert_eq!(b.movement.active_regroups(), 0);
+        assert_ne!(b.state_hash(), hash_regrouping);
+        for t in kill_tick + 1..=kill_tick + 150 {
+            b.step(tick(t));
+            if b.units()[16].gen_id > 0 && b.orders[16].is_none() {
+                let away = Pos::new(1990, 1990);
+                b.roster.units[16].pos = away;
+                b.roster.units[16].aim = away;
+                b.roster.units[16].cooldown = 1000;
+                b.order_move(16, away);
+            }
+        }
+        assert_eq!(b.units()[1].pos, Pos::new(1400, 1316));
+
+        // 2) Valid attack order also clears regroup.
+        let mut b_retarget = Battle::new(Scene::Dense, 16);
+        setup_dense_duel(&mut b_retarget, 1, Pos::new(1060, 1316), 16, Pos::new(1180, 1316));
+        b_retarget.roster.units[17].pos = Pos::new(1180, 1340);
+        b_retarget.roster.units[17].aim = Pos::new(1180, 1340);
+        b_retarget.order_move(17, Pos::new(1180, 1340));
+        b_retarget.fog.update(&b_retarget.roster.units, 0);
+        for t in 1..=80 {
+            b_retarget.step(tick(t));
+            if !b_retarget.units()[16].alive() {
+                break;
+            }
+        }
+        assert!(b_retarget.movement.is_regrouping(1, &b_retarget.units()[1]));
+        b_retarget.order_attack(1, 17);
+        assert!(!b_retarget.movement.is_regrouping(1, &b_retarget.units()[1]));
+        assert_eq!(b_retarget.movement.active_regroups(), 0);
+        assert!(matches!(b_retarget.orders[1], Some(Order::Attack { target: 17, .. })));
+
+        // 3) Death immediately clears regroup and respawn does not inherit it.
+        let mut b_death = Battle::new(Scene::Dense, 16);
+        setup_dense_duel(&mut b_death, 1, Pos::new(1060, 1316), 16, Pos::new(1180, 1316));
+        let mut t = 0;
+        for step_idx in 1..=80 {
+            t = step_idx;
+            b_death.step(tick(t));
+            if !b_death.units()[16].alive() {
+                break;
+            }
+        }
+        assert!(b_death.movement.is_regrouping(1, &b_death.units()[1]));
+        let u1 = b_death.units()[1].pos;
+        let killer_pos = Pos::new(u1.x + 20, u1.y);
+        b_death.roster.units[17].pos = killer_pos;
+        b_death.roster.units[17].aim = u1;
+        b_death.roster.units[17].cooldown = 0;
+        b_death.roster.units[1].hp = 25;
+        b_death.roster.units[1].cooldown = 1000;
+        b_death.fog.update(&b_death.roster.units, t);
+        b_death.order_attack(17, 1);
+        assert!(matches!(b_death.orders[17], Some(Order::Attack { target: 1, .. })));
+        let mut death_tick = None;
+        for step_idx in t + 1..=t + 30 {
+            b_death.step(tick(step_idx));
+            if !b_death.units()[1].alive() {
+                death_tick = Some(step_idx);
+                break;
+            }
+        }
+        let death_tick = death_tick.expect("regrouping actor should die");
+        assert!(!b_death.movement.is_regrouping(1, &b_death.units()[1]));
+        assert_eq!(b_death.movement.active_regroups(), 0);
+        for step_idx in death_tick + 1..=death_tick + 8 {
+            b_death.step(tick(step_idx));
+        }
+        assert!(b_death.units()[1].alive());
+        assert_eq!(b_death.units()[1].gen_id, 1);
+        assert!(!b_death.movement.is_regrouping(1, &b_death.units()[1]));
+        assert_eq!(b_death.movement.active_regroups(), 0);
+        assert!(b_death.orders[1].is_none());
+
+        // 4) Losing sight across the wall still converts to Move(last_seen) without triggering regroup.
+        for mut world in [Battle::new(Scene::Dense, 1), Battle::new_legacy(Scene::Dense, 1)] {
+            let last = Pos::new(1180, 1316);
+            world.roster.units[0].pos = Pos::new(1060, 1316);
+            world.roster.units[0].aim = Pos::new(1060, 1316);
+            world.roster.units[1].pos = last;
+            world.roster.units[1].aim = last;
+            world.fog.update(&world.roster.units, 0);
+            world.order_attack(0, 1);
+            world.roster.units[1].pos = Pos::new(1900, 1900);
+            world.order_move(1, Pos::new(1900, 1900));
+            world.fog.update(&world.roster.units, 1);
+            world.prune_orders();
+            assert_eq!(world.orders[0], Some(Order::Move { actor_gen: 0, goal: last }));
+            assert_eq!(world.movement.active_regroups(), 0);
+            for step_idx in 1..=60 {
+                world.step(tick(step_idx));
+            }
+            assert_eq!(world.units()[0].pos, last);
+            assert_eq!(world.movement.active_regroups(), 0);
+        }
     }
 }

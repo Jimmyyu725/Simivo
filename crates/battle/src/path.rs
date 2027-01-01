@@ -98,6 +98,24 @@ impl Paths {
         self.next[usize::from(unit.team)][index(p.x / CELL, p.y / CELL)]
     }
 
+    pub fn on_home_side(&self, team: u8, sector: u8, pos: Pos) -> bool {
+        let Some(sector) = self.sectors.get(usize::from(sector)) else {
+            return false;
+        };
+        let min_x = (sector.cx - sector.half) * CELL;
+        let max_x = (sector.cx + sector.half) * CELL;
+        let min_y = (sector.cy - sector.half) * CELL;
+        let max_y = (sector.cy + sector.half) * CELL;
+        let front_left = (sector.cx - 1) * CELL;
+        let front_right = (sector.cx + 1) * CELL;
+        (min_y..max_y).contains(&pos.y)
+            && match team {
+                0 => (min_x..front_left).contains(&pos.x),
+                1 => (front_right..max_x).contains(&pos.x),
+                _ => false,
+            }
+    }
+
     pub fn nearest_open(&self, goal: Pos) -> Pos {
         let clamped = Pos::new(goal.x.clamp(0, SIZE - 1), goal.y.clamp(0, SIZE - 1));
         if !self.blocked(clamped) {
@@ -372,5 +390,38 @@ mod tests {
             }
             assert_eq!(p, goal);
         }
+    }
+
+    #[test]
+    fn home_side_splits_both_teams_across_wall_and_sectors() {
+        let dense = Paths::new(Scene::Dense);
+        assert!(dense.on_home_side(0, 0, Pos::new(0, 0)));
+        assert!(dense.on_home_side(0, 0, Pos::new(1007, 1024)));
+        assert!(!dense.on_home_side(0, 0, Pos::new(1008, 1024)));
+        assert!(!dense.on_home_side(0, 0, Pos::new(1039, 1024)));
+        assert!(!dense.on_home_side(0, 0, Pos::new(1040, 1024)));
+        assert!(dense.on_home_side(1, 0, Pos::new(1040, 1024)));
+        assert!(dense.on_home_side(1, 0, Pos::new(SIZE - 1, SIZE - 1)));
+        assert!(!dense.on_home_side(1, 0, Pos::new(1039, 1024)));
+        assert!(!dense.on_home_side(1, 0, Pos::new(1008, 1024)));
+        assert!(!dense.on_home_side(1, 0, Pos::new(1007, 1024)));
+
+        let dispersed = Paths::new(Scene::Dispersed);
+        assert!(dispersed.on_home_side(0, 0, Pos::new(239, 256)));
+        assert!(!dispersed.on_home_side(0, 0, Pos::new(240, 256)));
+        assert!(!dispersed.on_home_side(0, 0, Pos::new(700, 256)));
+        assert!(!dispersed.on_home_side(0, 0, Pos::new(200, 600)));
+        assert!(dispersed.on_home_side(1, 0, Pos::new(272, 256)));
+        assert!(!dispersed.on_home_side(1, 0, Pos::new(271, 256)));
+        assert!(!dispersed.on_home_side(1, 0, Pos::new(800, 256)));
+
+        assert!(dispersed.on_home_side(0, 5, Pos::new(512, 512)));
+        assert!(dispersed.on_home_side(0, 5, Pos::new(751, 768)));
+        assert!(!dispersed.on_home_side(0, 5, Pos::new(511, 768)));
+        assert!(!dispersed.on_home_side(0, 5, Pos::new(752, 768)));
+        assert!(dispersed.on_home_side(1, 5, Pos::new(784, 768)));
+        assert!(dispersed.on_home_side(1, 5, Pos::new(1023, 1023)));
+        assert!(!dispersed.on_home_side(1, 5, Pos::new(783, 768)));
+        assert!(!dispersed.on_home_side(1, 5, Pos::new(1024, 768)));
     }
 }
