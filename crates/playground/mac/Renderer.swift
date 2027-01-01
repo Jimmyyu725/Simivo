@@ -27,6 +27,12 @@ struct Capture {
     }
 }
 
+struct Flash {
+    let packet: Packet
+    let born: UInt64
+    var drawn = false
+}
+
 final class Renderer {
     let device: MTLDevice
     let view: MTKView
@@ -88,7 +94,9 @@ final class Renderer {
         let capture: Capture?
         let probe: MTLBuffer?
     }
-    func prepare(_ packet: Packet, pair: Packet, _ uniforms: MapUniform, capture: Bool) -> Submission? {
+    func prepare(
+        _ packet: Packet, pair: Packet, _ uniforms: MapUniform, capture: Bool, flashes: [Flash], now: UInt64
+    ) -> Submission? {
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
             let buffer = queue.makeCommandBuffer()
         else { return nil }
@@ -127,11 +135,25 @@ final class Renderer {
         enc.setVertexBuffer(pair.motion, offset: 0, index: 6)
         // City exports the vehicle prefix first. Paint it over pedestrians at all zoom levels.
         let cars = packet.info.scene == "city" ? packet.info.count / 10 : 0
-        if packet.info.markers > cars {
-            enc.drawPrimitives(type: .point, vertexStart: cars, vertexCount: packet.info.markers - cars)
+        let end = packet.info.markers - packet.info.hits
+        if end > cars {
+            enc.drawPrimitives(type: .point, vertexStart: cars, vertexCount: end - cars)
         }
         if cars > 0 {
             enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: cars)
+        }
+        // Flashes are occurrence events, not actors. A batch is appended only
+        // once at publication, regardless of how many times the frame is shown.
+        for flash in flashes {
+            let batch = flash.packet
+            var fx = u
+            fx.ack.z = max(0.18, 1 - Float(now - flash.born) / 85_000_000)
+            enc.setVertexBytes(&fx, length: bytes, index: 1)
+            enc.setVertexBuffer(batch.points, offset: 0, index: 0)
+            enc.setVertexBuffer(batch.motion, offset: 0, index: 2)
+            enc.drawPrimitives(
+                type: .point, vertexStart: batch.info.markers - batch.info.hits,
+                vertexCount: batch.info.hits)
         }
         if u.box.z > 0 || u.ping.z > 0 || u.ack.x > 0 {
             enc.setRenderPipelineState(overlay)

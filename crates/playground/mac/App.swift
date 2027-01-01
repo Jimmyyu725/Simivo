@@ -34,7 +34,9 @@ final class Playground: NSView, MTKViewDelegate {
     var arrivals: [Int: UInt64] = [:]
     var feedbackReady: [Int] = []
     var inputMs: Double = 0
-    var lastImpactRequest = -1
+    var flashes: [Flash] = []
+    var pauseAfterFlight = false
+    var retiredPending: Double = 0
     var speed: Double = 1
     var speedLabel: String { "\(fmt(speed,speed<0.5 ? 2:speed<1 ? 1:0))×" }
     var paused = false, health = true, fog = true
@@ -172,6 +174,19 @@ final class Playground: NSView, MTKViewDelegate {
                     if ticks > 0 { s.prior = old.info.tick == v.previousTick ? old : nil }
                 }
                 s.packet = current
+                if v.hits > 0 {
+                    guard v.scene == "battle", v.steps > 0,
+                        v.impactRuns.reduce(0, { $0 + ($1.last ?? 0) }) == v.hits,
+                        v.impactRuns.allSatisfy({
+                            $0.count == 3 && $0[0] > v.tick - v.steps && $0[0] <= v.tick && $0[1] >= 0 && $0[2] > 0
+                        })
+                    else { throw problem("命中事件索引异常") }
+                    s.flashes.append(Flash(packet: current, born: clockNS()))
+                }
+                if s.pauseAfterFlight {
+                    s.pauseAfterFlight = false
+                    s.record("pause-boundary", ["committed": v.tick])
+                }
                 s.displayedRequest = reqID
                 if s.trace != nil {
                     s.record(
@@ -183,6 +198,7 @@ final class Playground: NSView, MTKViewDelegate {
                             "previousNS": v.previousNS, "timeNS": v.timeNS, "hits": v.hits,
                             "impactFirst": current.raw["impactFirst"] ?? NSNull(),
                             "impactLast": current.raw["impactLast"] ?? NSNull(),
+                            "impactRuns": v.impactRuns,
                         ])
                 }
                 s.renderer.view.isHidden = false
@@ -231,6 +247,9 @@ final class Playground: NSView, MTKViewDelegate {
                 "dropped_total": retiredDrops + dropped, "unpresented": arrivals.keys.sorted(),
             ])
         retiredDrops += dropped
+        retiredPending += debt
+        flashes = []
+        pauseAfterFlight = false
         arrivals.removeAll()
         feedbackReady.removeAll()
         inputMs = 0
@@ -270,6 +289,13 @@ final class Playground: NSView, MTKViewDelegate {
     }
     func changePause(_ value: Bool) {
         paused = value
+        if value {
+            pauseAfterFlight = reserved > 0
+            record("pause-request", ["pending_ns": UInt64(debt), "in_flight": reserved])
+            if !pauseAfterFlight { record("pause-boundary", ["committed": packet?.info.tick ?? 0]) }
+        } else {
+            pauseAfterFlight = false
+        }
         debt = 0
         lastWall = clockNS()
         speedStart = lastWall
@@ -305,7 +331,12 @@ final class Playground: NSView, MTKViewDelegate {
             "dropped_total": retiredDrops + dropped, "input_pending": arrivals.keys.sorted(),
             "elapsedNS": clockNS() - startNS, "captured": Array(captured).sorted(),
         ]
-        result["status"] = failed ? "failed" : "complete"
+        let incomplete = force && (presentationCount < frameID || gpuCount < frameID)
+        result["status"] = incomplete ? "incomplete" : (failed ? "failed" : "complete")
+        result["retired_pending_ns"] = UInt64(retiredPending)
+        result["in_flight"] = reserved
+        result["pending_ns"] = UInt64(debt)
+        if incomplete { failed = true }
         do { try trace?.file("result.json", result) } catch {
             fail(error)
             return
@@ -378,7 +409,7 @@ final class Playground: NSView, MTKViewDelegate {
         let phase = clock.project(
             generation: v.generation, tick: v.tick, debt: debt, reserved: reserved,
             speed: speed, canUsePrior: prior?.info.tick == v.previousTick, paused: paused, smoothing: smoothing,
-            jumped: skipped)
+            jumped: skipped, reserveNS: config.city && config.count >= 500000 ? 32_000_000 : 20_000_000)
         let pair = phase.prior ? (prior ?? snap) : snap
         let receipts = feedbackReady
         let u = MapUniform(
@@ -390,11 +421,19 @@ final class Playground: NSView, MTKViewDelegate {
             trace: options.motion ? 1 : 0, dense: v.dense ? 1 : 0,
             ack: SIMD4(receipts.isEmpty ? 0 : 1, feedbackError ? 1 : 0, 0, 0))
         let capture = options.smoke && needsCapture(v)
-        guard let submit = renderer.prepare(snap, pair: pair, u, capture: capture) else {
+        let waiting = reserved
+        let backlog = debt
+        // Issue work before the potentially blocking drawable acquisition.
+        let prefetch = !options.automatedInput && (!options.automatic || frameID + 1 < options.frames)
+        if prefetch { updateHost() }
+        flashes.removeAll { $0.drawn && now - $0.born >= 85_000_000 }
+        guard let submit = renderer.prepare(snap, pair: pair, u, capture: capture, flashes: flashes, now: now)
+        else {
             drawableMisses += 1
             updateHost()
             return
         }
+        for i in flashes.indices { flashes[i].drawn = true }
         let buffer = submit.buffer
         let drawable = submit.drawable
         if !ready {
@@ -447,10 +486,10 @@ final class Playground: NSView, MTKViewDelegate {
             let acts =
                 "\(n>0 ? v.simNS:0),\(v.selected),\(v.queued),\(v.jam ? 1:0),\(v.engaged[0]),\(v.engaged[1]),\(v.bullets),\(v.hits)"
             let clockRow =
-                "\(retiredDrops+dropped),\(reserved),\(Int(phase.logical)),\(phase.previousTick),\(phase.tick),\(phase.alpha),\(Int(phase.cursor)),\(Int(phase.target)),\(phase.reason)"
+                "\(retiredDrops+dropped),\(waiting),\(Int(phase.logical)),\(phase.previousTick),\(phase.tick),\(phase.alpha),\(Int(phase.cursor)),\(Int(phase.target)),\(phase.reason)"
             let costRow = "\(displayedRequest),\(v.applyNS),\(v.packNS)"
             trace?.frame(
-                "\(lead),\(acts),\(v.hash),\(visible),\(window.isKeyWindow ? 1:0),\(did),\(UInt64(debt)),\(clockRow),\(costRow)"
+                "\(lead),\(acts),\(v.hash),\(visible),\(window.isKeyWindow ? 1:0),\(did),\(UInt64(backlog)),\(clockRow),\(costRow)"
             )
         }
         drawable.addPresentedHandler { [weak self] d in
@@ -497,13 +536,13 @@ final class Playground: NSView, MTKViewDelegate {
             let status = cmd.status.rawValue
             DispatchQueue.main.async {
                 guard let s = self else { return }
-                if let probe { s.trace?.motionRows(probe.rows()) }
                 s.gpuCount += 1
                 s.trace?.gpu("\(id),\(UInt64(elapsed*1e9)),\(status)")
                 if status != MTLCommandBufferStatus.completed.rawValue {
                     s.fail(problem("Metal 提交失败"))
                     return
                 }
+                if let probe { s.trace?.motionRows(probe.rows()) }
                 if token == s.epochID { s.gpuMs = elapsed * 1000 }
                 s.finishIfReady()
             }
@@ -524,6 +563,6 @@ final class Playground: NSView, MTKViewDelegate {
             return
         }
         if options.automatedInput { drive() }
-        updateHost()
+        if !prefetch { updateHost() }
     }
 }

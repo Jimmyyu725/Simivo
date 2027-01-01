@@ -68,10 +68,20 @@ inline float4 resolveMotion(uint i,constant State &s,device const uint *items,
     float2 at=history ? mix(base,p,s.alpha) : p;
     // A unit can still be visible while a cell on its previous route has gone dark.
     bool cut=false;
-    if(kind==3 && history) {
-        uint2 cell=uint2(at)>>4;
-        cut=grid[cell.y*128+cell.x]==0;
-        if(cut) at=unpackPosition(packed);
+    bool latestCut=false;
+    if(kind==3 && visible && alive) {
+        // Test the whole segment against the most recent field. Never advance
+        // to a newer endpoint and then backtrack when alpha crosses a fog cell.
+        uint2 cell=uint2(base)>>4;
+        uint2 tip=uint2(p)>>4;
+        uint2 previous=uint2(unpackPosition(motion[i]))>>4;
+        latestCut=grid[previous.y*128+previous.x]==0 || grid[tip.y*128+tip.x]==0;
+        cut=latestCut || grid[cell.y*128+cell.x]==0;
+        if(cut) {
+            if(latestCut) {p=unpackPosition(packed);old=motion[i];}
+            at=p;
+            history=false;
+        }
     }
     float angle=0.;
     if(unit) {
@@ -85,7 +95,7 @@ inline float4 resolveMotion(uint i,constant State &s,device const uint *items,
         }else angle=a;
     }
 
-    return float4(at,angle,cut?1.:0.);
+    return float4(at,angle,latestCut?2.:(cut?1.:0.));
 }
 kernel void resolveProbes(uint k [[thread_position_in_grid]],device const uint* items [[buffer(0)]],
                    constant State &s [[buffer(1)]],device const uint* motion [[buffer(2)]],
@@ -138,6 +148,7 @@ vertex Dot markers(uint i [[vertex_id]],device const uint* items [[buffer(0)]],
     }else{
         color=float4(1.,.66,.28,.98);r=clamp(z*12.,5.,34.);
     }
+    if(kind>=6)r*=s.ack.z;
     float diameter=max(1.,r*s.scale);
     return {float4(clip,0,1),diameter,color,float4(kind,hp*.25,float(selected),float(s.health>.5&&r>=9.)),
             angle,diameter,float(tank)};

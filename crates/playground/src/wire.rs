@@ -41,7 +41,7 @@ impl Heading {
             return self.incoming;
         }
         let default = if a.team == 1 { 64 } else { 0 };
-        let incoming = if same && continuous { self.outgoing } else { default };
+        let incoming = if same && continuous && self.tick == stamp.previous_tick { self.outgoing } else { default };
         let outgoing = if continuous && previous != a.pos {
             let dx = a.pos[0] - previous[0];
             let dy = a.pos[1] - previous[1];
@@ -61,6 +61,11 @@ pub(super) fn motion_word(stamp: FrameStamp, a: &Actor, history: &Motion, headin
     let previous = if continuous { history.previous } else { a.pos };
     let direction = heading.map_or(0, |slot| slot.sample(stamp, a, previous, continuous));
     xy(previous) | u32::from(direction) << 24 | u32::from(continuous) << 31
+}
+
+pub(super) fn city_motion_word(stamp: FrameStamp, history: &Motion) -> u32 {
+    // Engine guarantees current == previous on a cut.
+    xy(history.previous) | u32::from(stamp.tick > 0 && history.continuous) << 31
 }
 
 pub(super) fn probe_generations(actors: &[Actor]) -> [u32; 8] {

@@ -146,6 +146,7 @@ struct Frame: Decodable {
     let wire, snapshotVersion, sceneID, previousTick, previousNS, timeNS, applyNS, packNS: Int
     let probeGenerations: [UInt32]
     let visibleEnemies: Int
+    let impactRuns: [[Int]]
     let tick, generation, steps, simNS, count, selected, selectedVehicles, queued, moving, arrived: Int
     let extent: CGFloat
     let hash, scene: String
@@ -192,13 +193,15 @@ final class Host {
                 try request.fileHandleForWriting.write(contentsOf: try json(params) + Data([10]))
                 var length: UInt32 = 0
                 try receive(&length, 4)
-                guard length > 0 && length <= 1_048_576 else { throw problem("快照头长度无效") }
+                guard length > 0 && length <= 8_388_608 else { throw problem("快照头长度无效") }
                 var bytes = Data(count: Int(length))
                 try bytes.withUnsafeMutableBytes { try receive($0.baseAddress!, Int(length)) }
                 let info = try JSONDecoder().decode(Frame.self, from: bytes)
                 guard let raw = try JSONSerialization.jsonObject(with: bytes) as? Info,
                     info.wire == 2, info.snapshotVersion == 1, info.probeGenerations.count == 8,
-                    info.count > 0, info.markers >= info.count, info.markers <= 8_000_000,
+                    info.count > 0, info.markers >= info.count, info.hits >= 0, info.bullets >= 0,
+                    info.hits <= info.markers - info.count, info.bullets == info.markers - info.count - info.hits,
+                    info.markers <= 8_000_000,
                     info.field == (info.scene == "city" ? 10000 : info.scene == "battle" ? 16384 : 0),
                     info.previousTick == max(0, info.tick - 1), info.tick >= 0, info.tick <= Int.max / 20_000_000,
                     info.timeNS == info.tick * 20_000_000, info.previousNS == info.previousTick * 20_000_000,

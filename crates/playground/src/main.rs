@@ -17,9 +17,13 @@ enum Mode {
     Sandbox,
 }
 
+fn legacy_wire() -> u8 {
+    1
+}
+
 #[derive(Deserialize)]
 struct Request {
-    #[serde(default)]
+    #[serde(default = "legacy_wire")]
     wire: u8,
     scene: Mode,
     count: usize,
@@ -45,6 +49,9 @@ struct Intent {
 
 impl Request {
     fn scenario(&self) -> Result<Scenario, String> {
+        if !matches!(self.wire, 1 | 2) {
+            return Err("unsupported Playground wire version".into());
+        }
         let n = self.count;
         if self.steps > MAX_BATCH_STEPS || self.commands.len() > 256 {
             return Err("request limit exceeded".into());
@@ -173,32 +180,47 @@ impl Host {
         let mut sample = None;
         let mut selected_vehicles = 0;
         let center = s.extent() * 0.5;
-        for (a, history) in s.actors().iter().zip(s.motion()) {
-            if v2 {
-                debug_assert_eq!(a.id as usize, self.points.len());
-                let heading = if battle { Some(&mut self.headings[a.id as usize]) } else { None };
-                self.motion.push(motion_word(stamp, a, history, heading));
-            }
-            if v2 || a.hp != 0 {
-                self.points.push(actor_marker(a, battle));
-            }
-            if a.hp == 0 {
-                continue;
-            }
-            if a.selected {
-                selected_vehicles += usize::from(a.vehicle);
-                if !a.vehicle && sample.is_none() {
-                    sample = Some((a.id, a.generation, a.pos));
+        if v2 && q.scene == Mode::City {
+            // All City slots are permanent. Do not pay the selection scan when no actor is selected.
+            self.points.extend(s.actors().iter().map(|a| actor_marker(a, false)));
+            self.motion.extend(s.motion().iter().map(|h| wire::city_motion_word(stamp, h)));
+            alive[0] = q.count;
+            if m.selected != 0 {
+                for a in s.actors().iter().filter(|a| a.selected) {
+                    selected_vehicles += usize::from(a.vehicle);
+                    if !a.vehicle && sample.is_none() {
+                        sample = Some((a.id, a.generation, a.pos));
+                    }
                 }
             }
-            let enemy = battle && a.team == 1;
-            alive[usize::from(enemy)] += 1;
-            if enemy && a.visible {
-                visible_enemies += 1;
-                let d = (a.pos[0] - center).abs() + (a.pos[1] - center).abs();
-                if d < near {
-                    near = d;
-                    cursor_target = Some(a.pos);
+        } else {
+            for (a, history) in s.actors().iter().zip(s.motion()) {
+                if v2 {
+                    debug_assert_eq!(a.id as usize, self.points.len());
+                    let heading = if battle { Some(&mut self.headings[a.id as usize]) } else { None };
+                    self.motion.push(motion_word(stamp, a, history, heading));
+                }
+                if v2 || a.hp != 0 {
+                    self.points.push(actor_marker(a, battle));
+                }
+                if a.hp == 0 {
+                    continue;
+                }
+                if a.selected {
+                    selected_vehicles += usize::from(a.vehicle);
+                    if !a.vehicle && sample.is_none() {
+                        sample = Some((a.id, a.generation, a.pos));
+                    }
+                }
+                let enemy = battle && a.team == 1;
+                alive[usize::from(enemy)] += 1;
+                if enemy && a.visible {
+                    visible_enemies += 1;
+                    let d = (a.pos[0] - center).abs() + (a.pos[1] - center).abs();
+                    if d < near {
+                        near = d;
+                        cursor_target = Some(a.pos);
+                    }
                 }
             }
         }
@@ -250,6 +272,19 @@ impl Host {
             header["timeNS"] = stamp.time_ns.into();
             header["applyNS"] = apply_ns.into();
             header["probeGenerations"] = json!(probe_generations(s.actors()));
+            // Each run stores (tick, first ordinal, count), scoped by this packet's world.
+            let mut runs: Vec<(u64, u32, u32)> = Vec::new();
+            for hit in &events {
+                if let Some((t, lo, len)) = runs.last_mut()
+                    && *t == hit.tick
+                    && *lo + *len == hit.ordinal
+                {
+                    *len += 1;
+                } else {
+                    runs.push((hit.tick, hit.ordinal, 1));
+                }
+            }
+            header["impactRuns"] = json!(runs);
             header["impactFirst"] = json!(events.first().map(impact_key));
             header["impactLast"] = json!(events.last().map(impact_key));
             header["packNS"] = (pack_start.elapsed().as_nanos() as u64).into();
@@ -299,7 +334,7 @@ mod tests {
     #[test]
     fn limits_are_checked_before_allocation() {
         let mut q = Request {
-            wire: 0,
+            wire: 1,
             scene: Mode::Battle,
             count: 1001,
             dense: true,
@@ -309,6 +344,11 @@ mod tests {
         };
         assert!(q.scenario().is_err());
         q.count = 50000;
+        for invalid in [0, 3, 255] {
+            q.wire = invalid;
+            assert!(q.scenario().is_err());
+        }
+        q.wire = 2;
         assert!(q.scenario().is_ok());
         q.steps = 9;
         assert!(q.scenario().is_err());
@@ -320,7 +360,7 @@ mod contracts {
     use super::*;
 
     fn req(scene: Mode, count: usize, steps: u8) -> Request {
-        Request { wire: 0, scene, count, steps, reset: false, dense: false, commands: Vec::new() }
+        Request { wire: 1, scene, count, steps, reset: false, dense: false, commands: Vec::new() }
     }
 
     #[test]

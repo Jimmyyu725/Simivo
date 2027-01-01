@@ -20,7 +20,7 @@ struct MotionClock {
     mutating func project(
         generation: Int, tick: Int, debt: Double, reserved: Int,
         speed: Double, canUsePrior: Bool, paused: Bool, smoothing: Bool,
-        jumped: Bool
+        jumped: Bool, reserveNS: Double = 20_000_000
     ) -> Phase {
         let interval = Self.step
         let end = Double(tick) * interval
@@ -31,7 +31,7 @@ struct MotionClock {
         }
         let clock = end + debt + Double(reserved) * interval
         // One logic step plus up to one extra step for the pipe and drawable.
-        let target = max(0, clock - interval - min(1.0, speed) * interval)
+        let target = max(0, clock - interval - speed * reserveNS)
         let reason: String
         if paused {
             reason = "paused"
@@ -46,6 +46,7 @@ struct MotionClock {
         }
         let floor = max(0, end - (canUsePrior ? 2 : 1) * interval)
         let value = reason == "blend" ? min(end, max(floor, target, rendered)) : end
+        let stalled = value <= rendered && !changed
         rendered = value
         let prior = canUsePrior && value < end - interval
         let to = tick - (prior ? 1 : 0)
@@ -53,7 +54,8 @@ struct MotionClock {
         let a = to > from ? Float(min(1, max(0, (value - Double(from) * interval) / interval))) : 1
         return Phase(
             previousTick: from, tick: to, target: target, logical: clock, cursor: value,
-            alpha: a, prior: prior, reason: reason == "blend" && value == end ? "stall" : reason)
+            alpha: a, prior: prior,
+            reason: reason == "blend" && value == end ? (stalled ? "stall" : "endpoint") : reason)
     }
 }
 
@@ -86,7 +88,7 @@ struct MotionProbe {
             let alive = (word >> 27) & 7 != 0
             let visible = word >> 31 == 1
             let nowContinuous = latest[slot] >> 31 == 1
-            let selectedPair = info.prior && nowContinuous && alive && visible && shown.w < 0.5
+            let selectedPair = info.prior && nowContinuous && alive && visible && shown.w < 1.5
             let a = selectedPair ? old[slot] : latest[slot]
             let b = selectedPair ? bodies[slot] : word
             let continuous = nowContinuous && (a >> 31 == 1) && shown.w < 0.5

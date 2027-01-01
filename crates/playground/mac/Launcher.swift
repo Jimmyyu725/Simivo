@@ -19,6 +19,18 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             signal(SIGPIPE, SIG_IGN)
             let options = try Options(CommandLine.arguments)
             guard let instance = try SingleInstance(automatic: options.automatic) else { return }
+            // Older builds share a bundle ID but predate the lock. Do not
+            // close or replace a legacy process already in the user's session.
+            if let id = Bundle.main.bundleIdentifier,
+                let legacy = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: {
+                    $0.processIdentifier != getpid() && !$0.isTerminated
+                        && ($0.bundleURL.flatMap { Bundle(url: $0) }?.object(
+                            forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init).map { $0 < 6 }
+                            == true
+                })
+            {
+                throw problem("已有较早版本正在运行（PID \(legacy.processIdentifier)），请先退出该版本")
+            }
             let runner = Launcher(options: options, instance: instance)
             let app = NSApplication.shared
             let policy: NSApplication.ActivationPolicy = options.automatic ? .accessory : .regular
