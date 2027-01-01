@@ -5,6 +5,9 @@ memory. No map files, game data, window or cloud service are required. The GPU e
 hardware adapter. Use the same revision, lockfile, Rust version, CPU budget and build profile for
 comparisons. The workloads answer different questions: their timings do not add up to a frame rate.
 
+For a single persistent ECS world with live routing, crowds, queries and
+GPU submission, use the [City v1 integrated workload](CITY.md).
+
 ## ECS movement
 
 ```sh

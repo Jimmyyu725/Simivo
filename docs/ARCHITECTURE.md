@@ -16,6 +16,10 @@ scheduling can depend directly on `simivo-core`. The root package re-exports thi
 as `simivo::core` in every feature configuration. Existing code can also use the
 domain packages without adopting the scheduler.
 
+The [City v1 binary](CITY.md) is a workspace consumer of the engine, not
+a dependency of the engine. Its GPU and ECS requirements do not change the
+feature set of a simulation-only host.
+
 ## Compose a simulation
 
 The host passes a mutable reference to its own state on each call. Modules run
