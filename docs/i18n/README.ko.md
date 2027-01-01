@@ -12,7 +12,7 @@
 
 </div>
 
-[모듈 구조](../../docs/ARCHITECTURE.md) · [네이티브 API](../../docs/NATIVE.md) · [행성 런타임](../../docs/ADAPTER.md) (EN)
+[모듈 구조](../../docs/ARCHITECTURE.md) · [네이티브 API](../../docs/NATIVE.md) · [행성 런타임](../../docs/ADAPTER.md) · [규모별 벤치마크](../../docs/SCALE.md) (EN)
 
 ---
 
@@ -28,6 +28,8 @@ Simivo는 배정밀도(`f64`) 궤도 역학, 카메라 상대 대규모 월드 �
 | --- | --- |
 | [simivo](../../src/lib.rs) | 피처 플래그로 아래 모듈을 재내보내는 통합 진입 크레이트 |
 | [simivo-core](../../crates/core/src/lib.rs) | 고정 시간 간격, 등록 순서에 따른 모듈 실행, 지연 보정 횟수 제한 및 수동 진행 |
+| [simivo-spatial](../../crates/spatial/src/lib.rs) | 정수 좌표 반경 검색 및 공통 목적지 경로 탐색 |
+| [simivo-traffic](../../crates/traffic/src/lib.rs) | 단일 차선 순환 도로의 고정 시간 간격 교통 시뮬레이션 |
 | [simivo-orbit](../../crates/orbit/src/lib.rs) | 이체 궤도, Lambert 전이, 조우 및 중력권 진입 솔버, 분사 좌표축 |
 | [simivo-camera](../../crates/camera/src/lib.rs) | 카메라 상대 좌표, 원근 투영, 절두체 클리핑, 화면 피킹 |
 | [simivo-planet](../../crates/planet/src/lib.rs) | 큐브드 스피어 쿼드트리 LOD, 비동기 메시 스트리밍, `Relief` 지표 샘플링 |

@@ -12,7 +12,7 @@
 
 </div>
 
-[Architecture](../../docs/ARCHITECTURE.md) · [API native](../../docs/NATIVE.md) · [Simulation planétaire](../../docs/ADAPTER.md) (EN)
+[Architecture](../../docs/ARCHITECTURE.md) · [API native](../../docs/NATIVE.md) · [Simulation planétaire](../../docs/ADAPTER.md) · [Tests de charge](../../docs/SCALE.md) (EN)
 
 ---
 
@@ -28,6 +28,8 @@ Simivo est une bibliothèque Rust modulaire dédiée à la mécanique orbitale e
 | --- | --- |
 | [simivo](../../src/lib.rs) | Crate d'entrée unifié réexportant les modules via des feature flags |
 | [simivo-core](../../crates/core/src/lib.rs) | Pas fixe, exécution ordonnée des modules, rattrapage limité et avance manuelle |
+| [simivo-spatial](../../crates/spatial/src/lib.rs) | Requêtes par rayon en coordonnées entières et itinéraires vers une destination commune |
+| [simivo-traffic](../../crates/traffic/src/lib.rs) | Trafic à pas fixe sur des circuits à une voie |
 | [simivo-orbit](../../crates/orbit/src/lib.rs) | Orbites à deux corps, transferts de Lambert, solveurs de rencontre et d'entrée dans la SOI, axes de poussée |
 | [simivo-camera](../../crates/camera/src/lib.rs) | Coordonnées relatives à la caméra, projection, découpage de frustum et picking |
 | [simivo-planet](../../crates/planet/src/lib.rs) | LOD quadtree sur sphère cubique, streaming asynchrone de maillages et échantillonnage de surface `Relief` |

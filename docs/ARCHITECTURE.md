@@ -6,6 +6,7 @@ modules from a replay, a headless process or an interactive application.
 | Boundary | Responsibility |
 | --- | --- |
 | [simivo-core](../crates/core/src/lib.rs) | Orders modules and converts host-supplied durations to fixed ticks. Uses only the Rust standard library. |
+| [simivo-spatial](../crates/spatial/src/lib.rs), [simivo-traffic](../crates/traffic/src/lib.rs) | Immutable spatial and route snapshots, and deterministic single-lane traffic. Both use only the standard library. See [scale workloads](SCALE.md). |
 | [simivo-orbit](../crates/orbit/src/lib.rs), [simivo-camera](../crates/camera/src/lib.rs), [simivo-planet](../crates/planet/src/lib.rs) | Provide domain operations. A host module can call them without a window, a GPU or a Bevy schedule. |
 | [simivo-bevy](../crates/bevy/src/lib.rs), [simivo-gpu](../crates/gpu/src/lib.rs) | Adapt data to the embedded ECS, assets and graphics devices. They do not own the simulation clock. |
 | [simivo](../src/lib.rs) | Provides the application entry point and selects optional integrations. |

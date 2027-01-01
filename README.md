@@ -12,7 +12,7 @@
 
 </div>
 
-[Architecture](docs/ARCHITECTURE.md) · [Native API](docs/NATIVE.md) · [Planet runtime](docs/ADAPTER.md)
+[Architecture](docs/ARCHITECTURE.md) · [Native API](docs/NATIVE.md) · [Planet runtime](docs/ADAPTER.md) · [Scale benchmarks](docs/SCALE.md)
 
 ---
 
@@ -28,6 +28,8 @@ Simivo is a modular Rust library for double-precision (`f64`) orbital mechanics,
 | --- | --- |
 | [simivo](src/lib.rs) | Unified entry crate re-exporting modules via feature flags |
 | [simivo-core](crates/core/src/lib.rs) | Fixed ticks, ordered modules, bounded catch-up and manual stepping |
+| [simivo-spatial](crates/spatial/src/lib.rs) | Integer radius queries and shared-destination road routing |
+| [simivo-traffic](crates/traffic/src/lib.rs) | Fixed-step traffic on closed single-lane roads |
 | [simivo-orbit](crates/orbit/src/lib.rs) | Two-body orbits, Lambert transfers, encounter & SOI entry solvers, burn axes |
 | [simivo-camera](crates/camera/src/lib.rs) | Camera-relative coordinates, projection, frustum clipping, and picking |
 | [simivo-planet](crates/planet/src/lib.rs) | Cubed-sphere quadtree LOD, async mesh streaming, and `Relief` surface sampling |

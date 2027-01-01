@@ -12,7 +12,7 @@
 
 </div>
 
-[アーキテクチャ](../../docs/ARCHITECTURE.md) · [ネイティブ API](../../docs/NATIVE.md) · [惑星ランタイム](../../docs/ADAPTER.md) (EN)
+[アーキテクチャ](../../docs/ARCHITECTURE.md) · [ネイティブ API](../../docs/NATIVE.md) · [惑星ランタイム](../../docs/ADAPTER.md) · [規模別ベンチマーク](../../docs/SCALE.md) (EN)
 
 ---
 
@@ -28,6 +28,8 @@ Simivo は、倍精度（`f64`）の軌道力学、カメラ相対の大規模�
 | --- | --- |
 | [simivo](../../src/lib.rs) | フィーチャーフラグ経由で各モジュールを再エクスポートする統合エントリー |
 | [simivo-core](../../crates/core/src/lib.rs) | 固定ステップ、登録順のモジュール実行、追いつき処理の上限、手動ステップ |
+| [simivo-spatial](../../crates/spatial/src/lib.rs) | 整数座標の半径検索と共通目的地への経路探索 |
+| [simivo-traffic](../../crates/traffic/src/lib.rs) | 単車線の環状道路における固定ステップ交通シミュレーション |
 | [simivo-orbit](../../crates/orbit/src/lib.rs) | 二体軌道、Lambert 遷移、最接近・重力圏進入ソルバー、噴射座標軸 |
 | [simivo-camera](../../crates/camera/src/lib.rs) | カメラ相対座標、透視投影、視錐台クリッピング、ピッキング |
 | [simivo-planet](../../crates/planet/src/lib.rs) | キューブスフィア四分木 LOD、非同期メッシュストリーミング、`Relief` 地表サンプリング |

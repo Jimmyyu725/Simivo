@@ -12,7 +12,7 @@
 
 </div>
 
-[Arquitectura](../../docs/ARCHITECTURE.md) · [API nativa](../../docs/NATIVE.md) · [Simulación planetaria](../../docs/ADAPTER.md) (EN)
+[Arquitectura](../../docs/ARCHITECTURE.md) · [API nativa](../../docs/NATIVE.md) · [Simulación planetaria](../../docs/ADAPTER.md) · [Pruebas de escala](../../docs/SCALE.md) (EN)
 
 ---
 
@@ -28,6 +28,8 @@ Simivo es una biblioteca modular en Rust para mecánica orbital en doble precisi
 | --- | --- |
 | [simivo](../../src/lib.rs) | Crate de entrada unificado que reexporta los módulos mediante flags de features |
 | [simivo-core](../../crates/core/src/lib.rs) | Pasos fijos, ejecución ordenada de módulos, recuperación limitada de pasos y avance manual |
+| [simivo-spatial](../../crates/spatial/src/lib.rs) | Consultas por radio en coordenadas enteras y rutas a un destino común |
+| [simivo-traffic](../../crates/traffic/src/lib.rs) | Tráfico a paso fijo en circuitos de un carril |
 | [simivo-orbit](../../crates/orbit/src/lib.rs) | Órbitas de dos cuerpos, transferencias de Lambert, encuentros y entrada en SOI, ejes de impulso |
 | [simivo-camera](../../crates/camera/src/lib.rs) | Coordenadas relativas a la cámara, proyección, recorte de frustum y picking |
 | [simivo-planet](../../crates/planet/src/lib.rs) | LOD en quadtree de esfera cúbica, streaming asíncrono de mallas y muestreo de superficie `Relief` |

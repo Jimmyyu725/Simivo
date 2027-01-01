@@ -12,7 +12,7 @@
 
 </div>
 
-[Architektur](../../docs/ARCHITECTURE.md) · [Native API](../../docs/NATIVE.md) · [Planetenlaufzeit](../../docs/ADAPTER.md) (EN)
+[Architektur](../../docs/ARCHITECTURE.md) · [Native API](../../docs/NATIVE.md) · [Planetenlaufzeit](../../docs/ADAPTER.md) · [Skalierungstests](../../docs/SCALE.md) (EN)
 
 ---
 
@@ -28,6 +28,8 @@ Simivo ist eine modulare Rust-Bibliothek für Orbitalmechanik in doppelter Genau
 | --- | --- |
 | [simivo](../../src/lib.rs) | Einheitlicher Einstiegspunkt, der die Module über Feature-Flags re-exportiert |
 | [simivo-core](../../crates/core/src/lib.rs) | Feste Zeitschritte, geordnete Modulausführung, begrenztes Nachholen und manuelle Schritte |
+| [simivo-spatial](../../crates/spatial/src/lib.rs) | Umkreissuche mit ganzzahligen Koordinaten und Routen zu einem gemeinsamen Ziel |
+| [simivo-traffic](../../crates/traffic/src/lib.rs) | Verkehr auf einspurigen Rundkursen mit festen Zeitschritten |
 | [simivo-orbit](../../crates/orbit/src/lib.rs) | Zweikörper-Bahnen, Lambert-Transfers, Encounter- & SOI-Eintrittslöser, Schubachsen |
 | [simivo-camera](../../crates/camera/src/lib.rs) | Kamerarelative Koordinaten, Projektion, Frustum-Clipping und Picking |
 | [simivo-planet](../../crates/planet/src/lib.rs) | Cubed-Sphere-Quadtree-LOD, asynchrones Mesh-Streaming und `Relief`-Oberflächensampling |

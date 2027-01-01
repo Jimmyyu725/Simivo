@@ -12,7 +12,7 @@
 
 </div>
 
-[模組架構](../../docs/ARCHITECTURE.md) · [原生 API](../../docs/NATIVE.md) · [行星執行環境](../../docs/ADAPTER.md) (EN)
+[模組架構](../../docs/ARCHITECTURE.md) · [原生 API](../../docs/NATIVE.md) · [行星執行環境](../../docs/ADAPTER.md) · [規模基準](../../docs/SCALE.md) (EN)
 
 ---
 
@@ -28,6 +28,8 @@ Simivo 是一個模組化的 Rust 引擎程式庫，提供雙精度（`f64`）�
 | --- | --- |
 | [simivo](../../src/lib.rs) | 統一入口套件，依功能旗標匯出下列模組 |
 | [simivo-core](../../crates/core/src/lib.rs) | 固定時間步長、依序執行模組、限制追趕步數與手動單步推進 |
+| [simivo-spatial](../../crates/spatial/src/lib.rs) | 整數座標範圍查詢與共用終點的批次路徑規劃 |
+| [simivo-traffic](../../crates/traffic/src/lib.rs) | 單車道環路的固定時間步長車流模擬 |
 | [simivo-orbit](../../crates/orbit/src/lib.rs) | 二體軌道、Lambert 轉移、交會與引力影響範圍求解、機動座標軸 |
 | [simivo-camera](../../crates/camera/src/lib.rs) | 相機相對座標、透視投影、視錐裁切與螢幕點選 |
 | [simivo-planet](../../crates/planet/src/lib.rs) | 立方球四元樹 LOD、非同步網格串流與 `Relief` 地表取樣 |
