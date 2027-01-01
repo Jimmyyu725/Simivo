@@ -13,6 +13,7 @@ simivo = { path = "../..", features = ["gpu"] }
 bevy_ecs.workspace = true
 rayon.workspace = true
 wgpu.workspace = true
+stats_alloc = "0.1.10"
 
 [lints]
 workspace = true

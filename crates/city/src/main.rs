@@ -1,6 +1,7 @@
 //! A single, closed-loop world: traffic, ECS, spatial feedback and one completed GPU frame per tick.
 
 mod display;
+mod memory;
 mod population;
 mod space;
 mod traffic;
@@ -16,11 +17,15 @@ use std::io::{BufWriter, Write};
 use std::time::{Duration, Instant};
 use traffic::Traffic;
 
+// Track live allocations made via Rust's global allocator, not device or driver memory.
+#[global_allocator]
+static ALLOC: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
+
 const SEED: u32 = 0x1357_9bdf;
 const STEP: Duration = Duration::from_millis(20);
 const CYCLE: u64 = 300;
 const PHASES: [&str; 5] = ["normal", "congestion", "hotspot_a", "hotspot_b", "recovery"];
-const HEADER: &str = "tick,entities,vehicles,queued,moving,arrived,backlog,state_hash,phase,seed,mode,wall_ns,frame_ns,sim_ns,traffic_ns,ecs_ns,space_ns,hash_ns,gpu_ns,verify_ns,queue_max,trees,lookups,rerouted,queries,candidates,p95_candidates,hottest,hits,visible,rss_kib,hwm_kib,max_candidates,hub_a,hub_b";
+const HEADER: &str = "tick,entities,vehicles,queued,moving,arrived,backlog,state_hash,phase,seed,mode,wall_ns,frame_ns,sim_ns,traffic_ns,ecs_ns,space_ns,hash_ns,gpu_ns,verify_ns,queue_max,trees,lookups,rerouted,queries,candidates,p95_candidates,hottest,hits,visible,rss_kib,hwm_kib,max_candidates,hub_a,hub_b,index_ns,filter_ns,digest_ns,road_ns,select_ns,commit_ns,anon_kib,dirty_kib,cgroup_bytes,live_bytes,live_allocs";
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Sample {
@@ -42,15 +47,20 @@ struct City {
 }
 
 impl City {
-    fn new(entities: usize, vehicles: usize, mode: &str) -> Result<Self, String> {
+    fn new(entities: usize, vehicles: usize, mode: &str, queries: usize) -> Result<Self, String> {
         let mut traffic = Traffic::new(vehicles, SEED);
-        let pool = if matches!(mode, "parallel" | "indexed" | "optimized") {
+        let pool = if matches!(mode, "parallel" | "indexed" | "optimized" | "hot" | "hold") {
             let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().map_err(|e| e.to_string())?;
             Some(std::sync::Arc::new(pool))
         } else {
             None
         };
-        let space = if mode == "optimized" {
+        traffic.hold_recovery(mode == "hold");
+        let space = if matches!(mode, "hot" | "hold") {
+            let workers = pool.as_ref().unwrap().clone();
+            traffic.set_pool(workers.clone());
+            Space::hot(entities, vehicles, queries, workers)
+        } else if mode == "optimized" {
             traffic.set_pool(pool.as_ref().unwrap().clone());
             Space::adaptive(entities, vehicles)
         } else {
@@ -113,9 +123,9 @@ fn memory_kib() -> (u64, u64) {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if !(4..=5).contains(&args.len()) {
+    if !(4..=6).contains(&args.len()) {
         return Err(
-            "usage: simivo-city small|medium|large baseline|parallel|indexed|packed|optimized CYCLES NEW.csv [MIN_WALL_SECONDS]"
+            "usage: simivo-city small|medium|large baseline|parallel|indexed|packed|optimized|hot|hold CYCLES NEW.csv [MIN_WALL_SECONDS [QUERIES]]"
                 .into(),
         );
     }
@@ -128,10 +138,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mode = args[1].as_str();
     let cycles: u64 = args[2].parse()?;
     let seconds = args.get(4).map_or(Ok(0), |s| s.parse::<u64>())?;
+    let queries = args.get(5).map_or(Ok(32), |s| s.parse::<usize>())?;
+    if !matches!(queries, 32 | 320 | 3200 | 32000) || (queries != 32 && mode != "hot") {
+        return Err("only hot supports 320, 3200 or 32000 queries instead of 32".into());
+    }
     if cycles == 0
         || cycles > 10000
         || seconds > 86400
-        || !matches!(mode, "baseline" | "parallel" | "indexed" | "packed" | "optimized")
+        || !matches!(mode, "baseline" | "parallel" | "indexed" | "packed" | "optimized" | "hot" | "hold")
     {
         return Err("invalid mode, cycle count or duration".into());
     }
@@ -141,8 +155,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let gpu = Headless::new()?;
     let info = gpu.device.adapter_info();
     eprintln!("device={} backend={:?} kind={:?} size={:?}", info.name, info.backend, info.device_type, display::SIZE);
-    let mut display = Display::new(&gpu, entities, vehicles, matches!(mode, "packed" | "optimized"))?;
-    let mut city = City::new(entities, vehicles, mode)?;
+    let mut display = Display::new(&gpu, entities, vehicles, matches!(mode, "packed" | "optimized" | "hot" | "hold"))?;
+    let mut city = City::new(entities, vehicles, mode, queries)?;
     let mut schedule = Schedule::new(STEP, 1)?;
     schedule.add_module(City::step);
     eprintln!(
@@ -169,6 +183,21 @@ fn main() -> Result<(), Box<dyn Error>> {
             verify_ns = done.elapsed().as_nanos();
         }
         let (rss, hwm) = memory_kib();
+        let [index_ns, filter_ns, digest_ns] = city.space.timings();
+        let [road_ns, select_ns, commit_ns] = city.traffic.timings();
+        let (anon, dirty, cgroup, live, blocks) = if visible >= 0 {
+            let [_, _, anon, dirty, cgroup] = memory::sample();
+            let stats = ALLOC.stats();
+            (
+                anon,
+                dirty,
+                cgroup,
+                stats.bytes_allocated.saturating_sub(stats.bytes_deallocated),
+                stats.allocations.saturating_sub(stats.deallocations),
+            )
+        } else {
+            (0, 0, 0, 0, 0)
+        };
         let phase = PHASES[((tick - 1) % CYCLE / 60) as usize];
         let s = city.sample;
         let t = s.traffic;
@@ -176,7 +205,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let wall_ns = start.elapsed().as_nanos();
         writeln!(
             csv,
-            "{tick},{entities},{vehicles},{},{},{},{backlog},{:016x},{phase},{SEED},{mode},{wall_ns},{frame_ns},{sim_ns},{},{},{},{},{gpu_ns},{verify_ns},{},{},{},{},{},{},{},{},{},{visible},{rss},{hwm},{},{},{}",
+            "{tick},{entities},{vehicles},{},{},{},{backlog},{:016x},{phase},{SEED},{mode},{wall_ns},{frame_ns},{sim_ns},{},{},{},{},{gpu_ns},{verify_ns},{},{},{},{},{},{},{},{},{},{visible},{rss},{hwm},{},{},{},{index_ns},{filter_ns},{digest_ns},{road_ns},{select_ns},{commit_ns},{anon},{dirty},{cgroup},{live},{blocks}",
             t.queued,
             t.moving,
             t.arrived,

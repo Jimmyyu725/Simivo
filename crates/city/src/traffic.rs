@@ -3,6 +3,7 @@
 use rayon::prelude::*;
 use simivo::spatial::{Road, RoadNetwork, RouteTree};
 use std::sync::Arc;
+use std::time::Instant;
 
 const SIDE: u32 = 100;
 const NODES: usize = (SIDE * SIDE) as usize;
@@ -47,6 +48,8 @@ struct Car {
 
 pub struct Traffic {
     tick: u64,
+    timings: [u64; 3],
+    hold_recovery: bool,
     nodes: Vec<u32>,
     cars: Vec<Car>,
     queues: Vec<Queue>,
@@ -70,6 +73,8 @@ impl Traffic {
         let count = u32::try_from(vehicles).expect("vehicle IDs must fit in u32");
         let mut traffic = Self {
             tick: 0,
+            timings: [0; 3],
+            hold_recovery: false,
             nodes: vec![0; vehicles],
             cars: Vec::with_capacity(vehicles),
             queues: vec![EMPTY; NODES],
@@ -92,6 +97,18 @@ impl Traffic {
     /// Use the caller's pool for route searches and retain road scratch between rebuilds.
     pub fn set_pool(&mut self, pool: Arc<rayon::ThreadPool>) {
         self.pool = Some(pool);
+    }
+
+    /// Last tick's wall time in nanoseconds: roads and four trees (zero if skipped),
+    /// dispatch and FIFO selection including lookups, then transfers and the max-queue scan.
+    /// Excludes tick setup and disposal of the previous trees.
+    pub fn timings(&self) -> [u64; 3] {
+        self.timings
+    }
+
+    /// Keep recovery departure quotas during normal traffic after the first cycle.
+    pub fn hold_recovery(&mut self, enabled: bool) {
+        self.hold_recovery = enabled;
     }
 
     pub fn nodes(&self) -> &[u32] {
@@ -179,24 +196,29 @@ impl Traffic {
         let phase = (step / 60) as usize;
         let hubs = HUBS[phase];
         let mut stats = Stats::default();
+        let mut rebuild_ns = 0;
         let previous = if step.is_multiple_of(30) {
+            let start = Instant::now();
             let old = self.rebuild(hubs, density);
+            rebuild_ns = start.elapsed().as_nanos() as u64;
             stats.trees = self.trees.len();
             old
         } else {
             Vec::new()
         };
+        let selection_start = Instant::now();
         // District trips continue across the cycle boundary.
         self.dispatch(phase, step != 0 && step.is_multiple_of(60));
 
         let lanes = self.cars.len().div_ceil(256);
+        let quota_phase = if self.hold_recovery && tick > 300 && phase == 0 { 4 } else { phase };
         for (source, queue) in self.queues.iter_mut().enumerate() {
             if queue.len == 0 {
                 continue;
             }
             let from = source as u32;
             let terminal = hubs.contains(&from);
-            let quota = match phase {
+            let quota = match quota_phase {
                 0 if terminal => 4 * lanes,
                 0 => 2 * lanes,
                 1 => {
@@ -231,6 +253,7 @@ impl Traffic {
             }
         }
 
+        let commit_start = Instant::now();
         // No enqueue until every source has selected its original FIFO prefix.
         // Append in source order, preserving FIFO order within each prefix.
         stats.moving = self.transfers.len() - stats.arrived;
@@ -240,6 +263,9 @@ impl Traffic {
         }
         self.transfers.clear();
         stats.max_queue = self.queues.iter().map(|q| q.len as usize).max().unwrap_or(0);
+        let end = Instant::now();
+        self.timings =
+            [rebuild_ns, (commit_start - selection_start).as_nanos() as u64, (end - commit_start).as_nanos() as u64];
         stats
     }
 
@@ -287,6 +313,66 @@ impl Traffic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_hold_preserves_the_first_cycle_then_changes_only_departure_quotas() {
+        let mut normal = Traffic::new(257, 42);
+        let mut held = Traffic::new(257, 42);
+        held.hold_recovery(true);
+        let density = vec![0; NODES];
+        assert_eq!(normal.timings(), [0; 3]);
+        for tick in 1..=300 {
+            let stats = normal.tick(tick, &density);
+            assert_eq!(held.tick(tick, &density), stats, "tick {tick}");
+            assert_eq!(held.digest(), normal.digest(), "tick {tick}");
+            if stats.trees == 0 {
+                assert_eq!(held.timings()[0], 0, "tick {tick}");
+            }
+        }
+
+        // Saturate one ordinary source and one terminal on the same two-lane snapshot.
+        // Both prefixes travel east; only the first prefix arrives at its goal.
+        for (traffic, ordinary, terminal) in [(&mut normal, 4, 8), (&mut held, 48, 48)] {
+            traffic.queues.fill(EMPTY);
+            for id in 0..257 {
+                traffic.cars[id as usize].goal = u8::from(id >= 128);
+                traffic.enqueue(id, if id < 128 { 2524 } else { 2525 });
+            }
+            let stats = traffic.tick(301, &density);
+            traffic.verify();
+            assert_eq!((stats.arrived, stats.moving), (ordinary, terminal));
+            assert_eq!(stats.queued, 257 - ordinary - terminal);
+            // All four destinations persist, so each release also queries its previous tree.
+            assert_eq!((stats.trees, stats.lookups), (4, 2 * (ordinary + terminal)));
+            for (id, (&node, car)) in traffic.nodes().iter().zip(&traffic.cars).enumerate() {
+                let (from, released) = if id < 128 { (2524, id < ordinary) } else { (2525, id - 128 < terminal) };
+                assert_eq!(car.goal, u8::from(id >= 128));
+                assert_eq!(node, from + u32::from(released), "vehicle {id}");
+            }
+        }
+        assert_eq!(held.cost_digest, normal.cost_digest);
+    }
+
+    #[test]
+    fn recovery_hold_can_be_disabled_and_never_overrides_congestion_signals() {
+        let mut traffic = Traffic::new(25, 1);
+        let density = vec![0; NODES];
+        traffic.tick = 300;
+        for tick in 301..=361 {
+            traffic.hold_recovery(tick != 302);
+            traffic.queues.fill(EMPTY);
+            for id in 0..25 {
+                traffic.enqueue(id, 0);
+            }
+            let stats = traffic.tick(tick, &density);
+            let released = match tick {
+                302 => 2,
+                361 => 1, // The first congestion signal is green at node zero.
+                _ => 24,
+            };
+            assert_eq!(stats.queued, 25 - released, "tick {tick}");
+        }
+    }
 
     #[test]
     fn fifo_prefixes_merge_in_source_order_and_arrivals_depart_next_tick() {
