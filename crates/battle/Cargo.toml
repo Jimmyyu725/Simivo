@@ -1,0 +1,16 @@
+[package]
+name = "simivo-battle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Synthetic two-faction battle workload with deterministic fixed steps"
+
+[dependencies]
+simivo = { path = "../..", default-features = false, features = ["gpu"] }
+wgpu.workspace = true
+
+[lints]
+workspace = true
