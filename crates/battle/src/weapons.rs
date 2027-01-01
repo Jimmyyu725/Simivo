@@ -16,6 +16,7 @@ struct Projectile {
 #[derive(Default)]
 pub struct Weapons {
     projectiles: Vec<Projectile>,
+    hits: Vec<(Pos, u8)>,
 }
 
 impl Weapons {
@@ -23,11 +24,21 @@ impl Weapons {
         Self::default()
     }
 
+    pub fn projectiles(&self) -> impl Iterator<Item = (Pos, u8)> {
+        self.projectiles.iter().map(|shot| (shot.pos, shot.team))
+    }
+
+    pub fn hits(&self) -> impl Iterator<Item = (Pos, u8)> {
+        self.hits.iter().copied()
+    }
+
     pub fn step(&mut self, units: &mut [Unit], tick: u64, damage: &mut [i32]) -> (usize, usize, usize, usize) {
         debug_assert_eq!(damage.len(), units.len());
+        self.hits.clear();
         let flights = self.projectiles.len();
         let mut hits = 0;
         // Advance only previous volleys. The roster resolves all hits together.
+        let hit_events = &mut self.hits;
         self.projectiles.retain_mut(|shot| {
             let Some(target) = units.get(shot.target) else {
                 return false;
@@ -46,6 +57,7 @@ impl Weapons {
             let d2 = shot.pos.d2(target.pos);
             if d2 <= SPEED * SPEED {
                 damage[shot.target] += DAMAGE;
+                hit_events.push((target.pos, shot.team));
                 hits += 1;
                 return false;
             }

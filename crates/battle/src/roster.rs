@@ -1,4 +1,4 @@
-use crate::{Scene, Unit, path::Paths, spawn};
+use crate::{Pos, Scene, Unit, path::Paths, spawn};
 use std::collections::VecDeque;
 
 const RESPAWN_DELAY: u64 = 8;
@@ -9,6 +9,7 @@ pub struct Roster {
     side: usize,
     // A fixed delay keeps deadlines in death order, with at most one entry per slot.
     pending: VecDeque<usize>,
+    casualties: Vec<(Pos, u8)>,
 }
 
 fn spawn_clear(scene: Scene, id: usize, side: usize, gen_id: u32, paths: &Paths) -> Unit {
@@ -21,7 +22,11 @@ impl Roster {
     pub fn new(scene: Scene, side: usize, paths: &Paths) -> Self {
         let slots = 2 * side;
         let units = (0..slots).map(|id| spawn_clear(scene, id, side, 0, paths)).collect();
-        Self { units, scene, side, pending: VecDeque::with_capacity(slots) }
+        Self { units, scene, side, pending: VecDeque::with_capacity(slots), casualties: Vec::new() }
+    }
+
+    pub fn casualties(&self) -> impl Iterator<Item = (Pos, u8)> {
+        self.casualties.iter().copied()
     }
 
     pub fn respawn(&mut self, tick: u64, paths: &Paths) -> [usize; 2] {
@@ -41,6 +46,7 @@ impl Roster {
 
     pub fn apply(&mut self, tick: u64, damage: &[i32]) -> (usize, [usize; 2]) {
         assert_eq!(damage.len(), self.units.len());
+        self.casualties.clear();
         let mut hurt = 0;
         let mut deaths = [0; 2];
         for (id, &amount) in damage.iter().enumerate() {
@@ -54,6 +60,7 @@ impl Roster {
                 unit.ready_at = tick.checked_add(RESPAWN_DELAY).expect("respawn tick overflow");
                 unit.target = None;
                 deaths[usize::from(unit.team)] += 1;
+                self.casualties.push((unit.pos, unit.team));
                 self.pending.push_back(id);
             }
         }

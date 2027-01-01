@@ -1,7 +1,7 @@
 //! Standalone software-rendered sandbox. Simulation ticks never depend on the draw order.
 mod draw;
 mod input;
-mod world;
+use simivo_sandbox::{MAP, XY, world};
 
 use input::{Action, Controls};
 use minifb::{Key, Window, WindowOptions};
@@ -15,11 +15,9 @@ use world::World;
 
 pub const W: usize = 1100;
 pub const H: usize = 700;
-pub const MAP: f32 = 2048.0;
 pub const TOP: usize = 64;
 pub const BOTTOM: usize = 640;
 pub const PANEL: usize = 864;
-pub type XY = [f32; 2];
 
 pub struct Hud {
     pub paused: bool,

@@ -2,116 +2,23 @@
 
 mod display;
 mod memory;
-mod population;
-mod space;
-mod traffic;
 
 use display::Display;
-use population::Population;
-use simivo::core::{Schedule, Tick};
+use simivo::core::Schedule;
 use simivo::gpu::Headless;
-use space::Space;
+use simivo_city::{City, SEED, STEP};
 use std::error::Error;
 use std::fs::{File, read_to_string};
 use std::io::{BufWriter, Write};
-use std::time::{Duration, Instant};
-use traffic::Traffic;
+use std::time::Instant;
 
 // Track live allocations made via Rust's global allocator, not device or driver memory.
 #[global_allocator]
 static ALLOC: &stats_alloc::StatsAlloc<std::alloc::System> = &stats_alloc::INSTRUMENTED_SYSTEM;
 
-const SEED: u32 = 0x1357_9bdf;
-const STEP: Duration = Duration::from_millis(20);
 const CYCLE: u64 = 300;
 const PHASES: [&str; 5] = ["normal", "congestion", "hotspot_a", "hotspot_b", "recovery"];
 const HEADER: &str = "tick,entities,vehicles,queued,moving,arrived,backlog,state_hash,phase,seed,mode,wall_ns,frame_ns,sim_ns,traffic_ns,ecs_ns,space_ns,hash_ns,gpu_ns,verify_ns,queue_max,trees,lookups,rerouted,queries,candidates,p95_candidates,hottest,hits,visible,rss_kib,hwm_kib,max_candidates,hub_a,hub_b,index_ns,filter_ns,digest_ns,road_ns,select_ns,commit_ns,anon_kib,dirty_kib,cgroup_bytes,live_bytes,live_allocs";
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Sample {
-    traffic: traffic::Stats,
-    space: space::Stats,
-    hash: u64,
-    traffic_ns: u128,
-    ecs_ns: u128,
-    space_ns: u128,
-    hash_ns: u128,
-}
-
-struct City {
-    population: Population,
-    traffic: Traffic,
-    space: Space,
-    vehicles: usize,
-    sample: Sample,
-}
-
-impl City {
-    fn new(entities: usize, vehicles: usize, mode: &str, queries: usize) -> Result<Self, String> {
-        let mut traffic = Traffic::new(vehicles, SEED);
-        let pool = if matches!(mode, "parallel" | "indexed" | "optimized" | "hot" | "hold") {
-            let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().map_err(|e| e.to_string())?;
-            Some(std::sync::Arc::new(pool))
-        } else {
-            None
-        };
-        traffic.hold_recovery(mode == "hold");
-        let space = if matches!(mode, "hot" | "hold") {
-            let workers = pool.as_ref().unwrap().clone();
-            traffic.set_pool(workers.clone());
-            Space::hot(entities, vehicles, queries, workers)
-        } else if mode == "optimized" {
-            traffic.set_pool(pool.as_ref().unwrap().clone());
-            Space::adaptive(entities, vehicles)
-        } else {
-            Space::new(entities, vehicles, mode == "indexed")
-        };
-        Ok(Self {
-            population: Population::new(entities, SEED, pool),
-            traffic,
-            space,
-            vehicles,
-            sample: Sample::default(),
-        })
-    }
-
-    fn step(&mut self, tick: Tick) {
-        assert_eq!(tick.step, STEP);
-        let start = Instant::now();
-        // Use the previous committed pedestrian snapshot; the first tick has no history.
-        let traffic = self.traffic.tick(tick.index, self.space.density());
-        let nodes = self.traffic.nodes();
-        assert_eq!(nodes.len(), self.vehicles);
-        assert_eq!(traffic.queued + traffic.moving + traffic.arrived, self.vehicles);
-        let after_traffic = Instant::now();
-        self.population.step(tick.index, nodes);
-        let after_ecs = Instant::now();
-        let points = &self.population.points;
-        let space = self.space.update(points, tick.index);
-        let after_space = Instant::now();
-        // Ordered over permanent IDs, independent of worker scheduling and GPU atomics.
-        let mut hash = self.traffic.digest() ^ space.digest.rotate_left(17);
-        for point in points {
-            let xy = (point.x as u64) << 32 | point.y as u64;
-            hash = (hash ^ xy).wrapping_mul(0x0100_0000_01b3);
-        }
-        self.sample = Sample {
-            traffic,
-            space,
-            hash,
-            traffic_ns: (after_traffic - start).as_nanos(),
-            ecs_ns: (after_ecs - after_traffic).as_nanos(),
-            space_ns: (after_space - after_ecs).as_nanos(),
-            hash_ns: after_space.elapsed().as_nanos(),
-        };
-    }
-
-    fn audit(&mut self, tick: u64) {
-        self.traffic.verify();
-        self.population.verify(self.traffic.nodes());
-        self.space.verify(&self.population.points, tick);
-    }
-}
 
 fn memory_kib() -> (u64, u64) {
     // Linux exposes resident size and process high-water mark in KiB.
@@ -168,7 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let frame = Instant::now();
         schedule.run_ticks(&mut city, 1)?;
         let before_draw = Instant::now();
-        display.draw(&city.population.points, tick)?;
+        display.draw(city.points(), tick)?;
         let done = Instant::now();
         let sim_ns = (before_draw - frame).as_nanos();
         let gpu_ns = (done - before_draw).as_nanos();
@@ -179,12 +86,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut verify_ns = 0;
         if tick == 1 || tick.is_multiple_of(30) {
             city.audit(tick);
-            visible = display.verify(&city.population.points)? as i64;
+            visible = display.verify(city.points())? as i64;
             verify_ns = done.elapsed().as_nanos();
         }
         let (rss, hwm) = memory_kib();
-        let [index_ns, filter_ns, digest_ns] = city.space.timings();
-        let [road_ns, select_ns, commit_ns] = city.traffic.timings();
+        let [index_ns, filter_ns, digest_ns] = city.space_timings();
+        let [road_ns, select_ns, commit_ns] = city.traffic_timings();
         let (anon, dirty, cgroup, live, blocks) = if visible >= 0 {
             let [_, _, anon, dirty, cgroup] = memory::sample();
             let stats = ALLOC.stats();
@@ -199,9 +106,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             (0, 0, 0, 0, 0)
         };
         let phase = PHASES[((tick - 1) % CYCLE / 60) as usize];
-        let s = city.sample;
+        let s = *city.sample();
         let t = s.traffic;
         let q = s.space;
+        let density = city.density();
         let wall_ns = start.elapsed().as_nanos();
         writeln!(
             csv,
@@ -224,8 +132,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             q.hottest,
             q.hits,
             q.max_candidates,
-            city.space.density()[2525],
-            city.space.density()[7575]
+            density[2525],
+            density[7575]
         )?;
         if tick.is_multiple_of(60) {
             csv.flush()?;
@@ -235,7 +143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "tick={tick} wall_s={:.3} rss_kib={rss} hwm_kib={hwm} state={:016x} row_frames={}",
                 start.elapsed().as_secs_f64(),
                 s.hash,
-                city.space.row_frames
+                city.row_frames()
             );
             if tick >= cycles * CYCLE && start.elapsed().as_secs() >= seconds {
                 break;

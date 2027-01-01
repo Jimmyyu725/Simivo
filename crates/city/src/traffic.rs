@@ -50,6 +50,7 @@ pub struct Traffic {
     tick: u64,
     timings: [u64; 3],
     hold_recovery: bool,
+    jam: bool,
     nodes: Vec<u32>,
     cars: Vec<Car>,
     queues: Vec<Queue>,
@@ -75,6 +76,7 @@ impl Traffic {
             tick: 0,
             timings: [0; 3],
             hold_recovery: false,
+            jam: false,
             nodes: vec![0; vehicles],
             cars: Vec::with_capacity(vehicles),
             queues: vec![EMPTY; NODES],
@@ -111,8 +113,22 @@ impl Traffic {
         self.hold_recovery = enabled;
     }
 
+    /// Apply additional intersection throttling until disabled.
+    pub fn set_jam(&mut self, enabled: bool) {
+        self.jam = enabled;
+    }
+
+    pub fn jam(&self) -> bool {
+        self.jam
+    }
+
     pub fn nodes(&self) -> &[u32] {
         &self.nodes
+    }
+
+    /// Current FIFO occupancy for every junction in row-major order.
+    pub fn queues(&self) -> impl Iterator<Item = u32> {
+        self.queues.iter().map(|queue| queue.len)
     }
 
     fn enqueue(&mut self, id: u32, node: u32) {
@@ -218,17 +234,30 @@ impl Traffic {
             }
             let from = source as u32;
             let terminal = hubs.contains(&from);
-            let quota = match quota_phase {
-                0 if terminal => 4 * lanes,
-                0 => 2 * lanes,
-                1 => {
-                    // Staggered one-in-five green lights work even for sparse traffic.
-                    let offset = 2 * (from % SIDE + from / SIDE);
-                    if step % 5 == u64::from(offset % 5) { lanes.div_ceil(12) } else { 0 }
+            let quota = if self.jam {
+                let offset = 2 * (from % SIDE + from / SIDE);
+                let green = step % 5 == u64::from(offset % 5);
+                if quota_phase == 1 {
+                    // Throttle already-congested green lights to half cadence and capacity.
+                    if green && (step / 5 + u64::from(from)).is_multiple_of(2) { lanes.div_ceil(24) } else { 0 }
+                } else if green {
+                    lanes.div_ceil(12)
+                } else {
+                    0
                 }
-                2 | 3 if terminal => lanes,
-                2 | 3 => 3 * lanes,
-                _ => 24 * lanes,
+            } else {
+                match quota_phase {
+                    0 if terminal => 4 * lanes,
+                    0 => 2 * lanes,
+                    1 => {
+                        // Staggered one-in-five green lights work even for sparse traffic.
+                        let offset = 2 * (from % SIDE + from / SIDE);
+                        if step % 5 == u64::from(offset % 5) { lanes.div_ceil(12) } else { 0 }
+                    }
+                    2 | 3 if terminal => lanes,
+                    2 | 3 => 3 * lanes,
+                    _ => 24 * lanes,
+                }
             };
             let release = quota.min(queue.len as usize);
             queue.len -= release as u32;
@@ -305,6 +334,9 @@ impl Traffic {
         // The successor links encode the exact FIFO permutation in ID order.
         for (&node, car) in self.nodes.iter().zip(&self.cars) {
             hash = mix(hash, u64::from(car.next) | (u64::from(node) << 32) | (u64::from(car.goal) << 48));
+        }
+        if self.jam {
+            hash = mix(hash, 1);
         }
         hash
     }
@@ -488,5 +520,90 @@ mod tests {
         }
         assert_eq!(visited, [true, true]);
         assert!(waiting[1] > waiting[0] && waiting[1] > waiting[4]);
+    }
+
+    #[test]
+    fn jam_throttles_every_phase_and_restores_original_quotas() {
+        let mut normal = Traffic::new(1000, 42);
+        let mut jammed = Traffic::new(1000, 42);
+        let queues: Vec<u32> = normal.queues().collect();
+        assert_eq!(queues.len(), NODES);
+        assert_eq!(queues.iter().sum::<u32>(), 1000);
+        assert!(!jammed.jam());
+
+        let density = vec![0; NODES];
+        // Toggling jam on then off before stepping leaves normal execution untouched.
+        jammed.set_jam(true);
+        jammed.set_jam(false);
+        assert!(!jammed.jam());
+        for tick in 1..=10 {
+            assert_eq!(jammed.tick(tick, &density), normal.tick(tick, &density));
+            assert_eq!(jammed.digest(), normal.digest());
+        }
+
+        jammed.set_jam(true);
+        assert!(jammed.jam());
+        let mut normal_q = 0;
+        let mut jammed_q = 0;
+        let mut last_jammed_q = 0;
+        for tick in 11..=35 {
+            normal_q += normal.tick(tick, &density).queued;
+            let stats = jammed.tick(tick, &density);
+            jammed.verify();
+            jammed_q += stats.queued;
+            last_jammed_q = stats.queued;
+            assert_eq!(jammed.queues().sum::<u32>(), 1000);
+            assert_eq!(jammed.queues().max().unwrap_or(0) as usize, stats.max_queue);
+        }
+        assert!(jammed_q > normal_q);
+        assert_ne!(jammed.digest(), normal.digest());
+
+        // Disabling jam restores the original phase-0 quotas immediately.
+        jammed.set_jam(false);
+        assert!(!jammed.jam());
+        let after_release_q = jammed.tick(36, &density).queued;
+        assert!(after_release_q < last_jammed_q);
+        for tick in 37..=60 {
+            jammed.tick(tick, &density);
+            jammed.verify();
+        }
+
+        // Exact saturated-junction quota check: jam throttles on tick 1, then off restores 4 + 8 = 12.
+        let mut sat = Traffic::new(257, 42);
+        sat.set_jam(true);
+        sat.queues.fill(EMPTY);
+        for id in 0..257 {
+            sat.cars[id as usize].goal = u8::from(id >= 128);
+            sat.enqueue(id, if id < 128 { 2524 } else { 2525 });
+        }
+        let s1 = sat.tick(1, &density);
+        sat.verify();
+        assert_eq!((s1.arrived, s1.moving, s1.queued), (0, 1, 256));
+        sat.set_jam(false);
+        sat.queues.fill(EMPTY);
+        for id in 0..257 {
+            sat.cars[id as usize].goal = u8::from(id >= 128);
+            sat.enqueue(id, if id < 128 { 2524 } else { 2525 });
+        }
+        let s2 = sat.tick(2, &density);
+        sat.verify();
+        assert_eq!((s2.arrived, s2.moving, s2.queued), (4, 8, 245));
+
+        // During natural congestion (phase 1), jam still adds extra throttling.
+        let mut phase1_normal = Traffic::new(410, 7);
+        let mut phase1_jammed = Traffic::new(410, 7);
+        for tick in 1..=60 {
+            phase1_normal.tick(tick, &density);
+            phase1_jammed.tick(tick, &density);
+        }
+        phase1_jammed.set_jam(true);
+        let mut base_congestion = 0;
+        let mut extra_congestion = 0;
+        for tick in 61..=120 {
+            base_congestion += phase1_normal.tick(tick, &density).queued;
+            extra_congestion += phase1_jammed.tick(tick, &density).queued;
+            phase1_jammed.verify();
+        }
+        assert!(extra_congestion > base_congestion);
     }
 }
