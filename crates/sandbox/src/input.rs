@@ -5,7 +5,9 @@ use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window};
 
 const HALF: XY = [PANEL as f32 / 2.0, (BOTTOM - TOP) as f32 / 2.0];
 const MID: XY = [HALF[0], TOP as f32 + HALF[1]];
-const MIN_ZOOM: f32 = PANEL as f32 / MAP;
+// Leave a 16-pixel gutter at full zoom-out. A single visible marquee
+// can then include the whole map, even with a million slots.
+const MIN_ZOOM: f32 = (BOTTOM - TOP - 32) as f32 / MAP;
 const MAX_ZOOM: f32 = 8.0;
 const CLICK_RADIUS: f32 = 4.0;
 
@@ -45,7 +47,7 @@ impl Camera {
 
     fn pan(&mut self, pixels: XY) {
         for (i, delta) in pixels.into_iter().enumerate() {
-            let margin = HALF[i] / self.zoom;
+            let margin = (HALF[i] / self.zoom).min(MAP * 0.5);
             self.center[i] = (self.center[i] + delta / self.zoom).clamp(margin, MAP - margin);
         }
     }
@@ -236,7 +238,8 @@ mod tests {
         c.camera.zoom_at(MID, -100.0);
         assert_eq!(c.camera.zoom, MIN_ZOOM);
         c.camera.pan([-1e6; 2]);
-        near(c.camera.world([0.0, TOP as f32]), [0.0; 2]);
+        near(c.camera.center, [MAP * 0.5; 2]);
+        assert!(c.camera.world([0.0, TOP as f32]).into_iter().all(|x| x < 0.0));
         c.camera.zoom_at(MID, 100.0);
         assert_eq!(c.camera.zoom, MAX_ZOOM);
         c.camera.pan([1e6; 2]);
@@ -246,6 +249,26 @@ mod tests {
             panic!("expected order");
         };
         assert!(p.into_iter().all(|v| (0.0..MAP).contains(&v)));
+    }
+
+    #[test]
+    fn zoom_out_then_marquee_and_move_the_whole_population() {
+        let mut c = Controls::default();
+        let mut world = crate::world::World::new(100_000);
+        c.pointer(Some(MID), UP, -100.0);
+        c.pointer(Some([8.0, 70.0]), LEFT, 0.0);
+        let Some(Action::Select(a, b)) = c.pointer(Some([850.0, 636.0]), UP, 0.0) else {
+            panic!("missing full-map drag");
+        };
+        world.select(a, b);
+        assert_eq!(world.selected(), 100_000);
+        let before: Vec<_> = world.units.iter().map(|u| u.pos).collect();
+        let Some(Action::Order(dest)) = c.pointer(Some(MID), RIGHT, 0.0) else {
+            panic!("missing order");
+        };
+        world.order(dest);
+        world.step();
+        assert!(world.units.iter().zip(before).filter(|(u, old)| u.pos != *old).count() > 99_000);
     }
 
     #[test]
