@@ -2543,6 +2543,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "simivo-city"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "rayon",
+ "simivo",
+ "wgpu",
+]
+
+[[package]]
 name = "simivo-core"
 version = "0.1.0"
 

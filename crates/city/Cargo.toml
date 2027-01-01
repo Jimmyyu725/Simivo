@@ -1,0 +1,18 @@
+[package]
+name = "simivo-city"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "End-to-end fixed-step city stress harness for Simivo"
+
+[dependencies]
+simivo = { path = "../..", features = ["gpu"] }
+bevy_ecs.workspace = true
+rayon.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true
