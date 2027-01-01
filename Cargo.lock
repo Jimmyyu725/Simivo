@@ -2774,6 +2774,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "simivo-playground"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "serde",
+ "serde_json",
+ "simivo-scenes",
+]
+
+[[package]]
 name = "simivo-sandbox"
 version = "0.1.0"
 dependencies = [

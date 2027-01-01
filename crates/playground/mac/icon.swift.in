@@ -1,0 +1,28 @@
+import Cocoa
+
+let out=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
+for points in [16,32,128,256,512] {
+    for scale in [1,2] {
+        let side=points*scale
+        let ctx=CGContext(data:nil,width:side,height:side,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.scaleBy(x:CGFloat(side)/1024,y:CGFloat(side)/1024)
+        let border=CGPath(roundedRect:CGRect(x:84,y:84,width:856,height:856),cornerWidth:195,cornerHeight:195,transform:nil)
+        ctx.addPath(border);ctx.clip()
+        let colors=[CGColor(red:0.019,green:0.065,blue:0.125,alpha:1),CGColor(red:0.075,green:0.23,blue:0.30,alpha:1)]
+        ctx.drawLinearGradient(CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),colors:colors as CFArray,locations:[0,1])!,start:CGPoint(x:570,y:70),end:CGPoint(x:475,y:955),options:[])
+        for layer in 0..<3 {
+            let y=CGFloat(378+layer*147)
+            let dx:CGFloat=280
+            let color=[CGColor(red:0.05,green:0.56,blue:0.83,alpha:1),
+                       CGColor(red:0.10,green:0.82,blue:0.75,alpha:1),
+                       CGColor(red:0.67,green:0.99,blue:0.82,alpha:1)][layer]
+            ctx.setFillColor(color);ctx.setLineWidth(25);ctx.setLineJoin(.round);ctx.setStrokeColor(colors[0])
+            ctx.addLines(between:[CGPoint(x:512,y:y-135),CGPoint(x:512+dx,y:y),CGPoint(x:512,y:y+135),CGPoint(x:512-dx,y:y)])
+            ctx.closePath();ctx.drawPath(using:.fillStroke)
+        }
+        ctx.setFillColor(colors[1]);ctx.fillEllipse(in:CGRect(x:462,y:631,width:100,height:82))
+        let image=NSBitmapImageRep(cgImage:ctx.makeImage()!)
+        let name="icon_\(points)x\(points)"+(scale==2 ? "@2x":"")+".png"
+        try image.representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent(name))
+    }
+}
