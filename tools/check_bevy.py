@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the embedded Bevy invariants without fetching any dependencies (Python 3.11+)."""
+"""Check engine boundaries and the embedded Bevy sources, offline (Python 3.11+)."""
 
 import json
 from pathlib import Path
@@ -64,6 +64,34 @@ def cargo(*args):
     return subprocess.check_output(["cargo", *args], cwd=ROOT, text=True)
 
 
+def dependency_names(package, *features):
+    args = ["tree", "--frozen", "--prefix", "none", "-e", "normal,build", "-p", package, "--no-default-features"]
+    if features:
+        args.extend(["--features", ",".join(features)])
+    return {line.split()[0] for line in cargo(*args).splitlines() if line.strip()}
+
+
+def check_layers():
+    # Check each public entry point separately: workspace feature unification
+    # would otherwise hide accidental links from the native core to the backend.
+    core = dependency_names("simivo-core")
+    require(core == {"simivo-core"}, f"Core must be std-only: {sorted(core)}")
+    for flags, uses_bevy, uses_gpu in (
+        ((), False, False),
+        (("gpu",), False, True),
+        (("bevy",), True, False),
+        (("render",), True, True),
+    ):
+        names = dependency_names("simivo", *flags)
+        mode = "+".join(flags) or "native"
+        require("simivo-core" in names, f"{mode}: missing simulation core")
+        require(any(map(engine, names)) == uses_bevy, f"{mode}: wrong Bevy boundary")
+        require(("simivo-bevy" in names) == uses_bevy, f"{mode}: wrong adapter selection")
+        require(("wgpu" in names) == uses_gpu, f"{mode}: wrong GPU boundary")
+        require(("simivo-gpu" in names) == uses_gpu, f"{mode}: wrong GPU module selection")
+    print("Verified std-only core and native, gpu, bevy, render dependency boundaries")
+
+
 def main():
     paths = check_paths()
     locked = manifest(ROOT / "Cargo.lock")["package"]
@@ -87,10 +115,7 @@ def main():
                 f"Wrong source: {pkg['id']}")
         require(pkg["id"] not in meta["workspace_members"], f"Workspace leak: {name}")
     require({"bevy_app", "bevy_ecs", "bevy_render"} <= seen, "Missing integration")
-    minimal = cargo("tree", "--frozen", "--prefix", "none", "-e", "normal", "-p", "simivo", "--no-default-features")
-    for line in minimal.splitlines():
-        name = line.split()[0]
-        require(not engine(name) and name != "wgpu", f"Not minimal: {name}")
+    check_layers()
     print(f"{len(paths)} bundled packages; {len(seen)} Bevy packages resolved for {host}, all local")
     print("No Git dependency; minimal mode excludes Bevy and wgpu")
 

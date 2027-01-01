@@ -1,0 +1,12 @@
+[package]
+name = "simivo-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Host-driven module composition and fixed-step simulation for Simivo"
+
+[lints]
+workspace = true

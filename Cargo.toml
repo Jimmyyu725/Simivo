@@ -43,7 +43,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "Orbital mechanics, large-world cameras and planetary terrain for Bevy"
+description = "A fixed-step Rust simulation core, orbital mechanics and large-world terrain with an optional Bevy adapter"
 
 [features]
 default = ["bevy"]
@@ -52,6 +52,7 @@ gpu = ["dep:simivo-gpu"]
 render = ["bevy", "gpu", "simivo-bevy/render"]
 
 [dependencies]
+simivo-core = { path = "crates/core" }
 simivo-orbit = { path = "crates/orbit" }
 simivo-camera.workspace = true
 simivo-planet = { path = "crates/planet" }

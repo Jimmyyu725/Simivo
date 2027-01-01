@@ -1,4 +1,4 @@
-//! Simivo Engine: orbital mechanics, large-world cameras and planetary terrain.
+//! Simivo Engine: fixed-step simulation, orbital mechanics, large-world cameras and planetary terrain.
 //!
 //! The simulation modules work without a window or GPU. Enable `render` for
 //! the Bevy render graph, timestamp recording and readback helpers.
@@ -14,6 +14,7 @@
 #[cfg(feature = "bevy")]
 pub use simivo_bevy as bevy;
 pub use simivo_camera as camera;
+pub use simivo_core as core;
 #[cfg(feature = "gpu")]
 pub use simivo_gpu as gpu;
 pub use simivo_orbit as orbit;
