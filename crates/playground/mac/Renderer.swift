@@ -29,7 +29,7 @@ final class Renderer {
     let view: MTKView
     private let queue: MTLCommandQueue
     private let terrain, markers, overlay: MTLRenderPipelineState
-    init() throws {
+    init(allowReadback: Bool) throws {
         guard let d = MTLCreateSystemDefaultDevice(),
             let q = d.makeCommandQueue(),
             let url = Bundle.main.url(forResource: "Map", withExtension: "metallib")
@@ -57,11 +57,18 @@ final class Renderer {
         queue = q
         view = MTKView(frame: .zero, device: d)
         view.colorPixelFormat = .bgra8Unorm
-        view.preferredFramesPerSecond = 60
-        view.framebufferOnly = false
+        view.framebufferOnly = !allowReadback
         view.isPaused = true
         view.autoResizeDrawable = true
         precondition(MemoryLayout<MapUniform>.stride == 80)
+    }
+
+    func followDisplay(_ screen: NSScreen?) {
+        let maximum = screen?.maximumFramesPerSecond ?? 0
+        let target = maximum > 0 ? maximum : 60
+        if view.preferredFramesPerSecond != target {
+            view.preferredFramesPerSecond = target
+        }
     }
 
     struct Submission {

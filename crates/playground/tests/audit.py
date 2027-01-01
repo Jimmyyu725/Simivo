@@ -34,6 +34,10 @@ def check(folder):
     gpu = read_table(folder,"gpu")
     shown = read_table(folder,"presented")
     require(result["status"]=="complete" and meta["backend"]=="Metal", "incomplete run or not Metal")
+    if "targetFPS" in meta:
+        hz = meta["screenMaxHz"]
+        require(meta["targetFPS"] == (hz if hz > 0 else 60), "refresh target does not match display")
+        require(meta["framebufferOnly"] == (meta["input"] == "none"), "unexpected drawable readback mode")
     require(len(frames)==meta["requestedFrames"]==result["submissions"],"submission count")
     require(len(gpu)==len(frames) and sorted(int(g["frame"]) for g in gpu)==list(range(1,len(frames)+1))
             and all(int(g["status"])==4 for g in gpu), "Metal command failure")

@@ -53,7 +53,7 @@ final class Playground: NSView, MTKViewDelegate {
         self.options = options
         config = options.scenario
         trace = try options.folder.map(Trace.init)
-        let r = try Renderer()
+        let r = try Renderer(allowReadback: options.smoke)
         renderer = r
         host = try Host(r.device)
         super.init(frame: NSRect(x: 0, y: 0, width: 1180, height: 762))
@@ -84,6 +84,7 @@ final class Playground: NSView, MTKViewDelegate {
     }
     func start() {
         startNS = clockNS()
+        renderer.followDisplay(window?.screen)
         renderer.view.isPaused = false
         updateHost()
         if options.automatic {
@@ -341,6 +342,8 @@ final class Playground: NSView, MTKViewDelegate {
                 "visible": window.occlusionState.contains(.visible), "key": window.isKeyWindow,
                 "active": NSApp.isActive,
                 "screenMaxHz": window.screen?.maximumFramesPerSecond ?? 0,
+                "targetFPS": view.preferredFramesPerSecond,
+                "framebufferOnly": view.framebufferOnly,
                 "presentationClock": "CAMetalDrawable.presentedTime * 1e9",
                 "submitClock": "DispatchTime.uptimeNanoseconds", "requestedFrames": options.frames,
             ]

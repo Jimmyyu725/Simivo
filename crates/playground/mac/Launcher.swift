@@ -70,6 +70,12 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     @objc func help() { appView?.action("help") }
+    func windowDidChangeScreen(_ notification: Notification) {
+        appView?.renderer.followDisplay(window?.screen)
+    }
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        appView?.renderer.followDisplay(window?.screen)
+    }
     func windowDidResignKey(_ notification: Notification) { appView?.clearDrags() }
     func windowWillClose(_ notification: Notification) { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notification: Notification) { appView?.host.stop() }
