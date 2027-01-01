@@ -35,7 +35,7 @@ def validate(row, tick, previous, where):
     entities, vehicles = row["entities"], row["vehicles"]
     if (entities, vehicles) not in SIZES or row["seed"] != 0x13579BDF or row["mode"] not in MODES:
         raise ValueError(f"{where}: invalid population, seed or mode")
-    if previous and any(row[k] != previous[k] for k in ("entities", "vehicles", "mode")):
+    if previous and any(row[k] != previous[k] for k in ("entities", "vehicles", "mode", "queries")):
         raise ValueError(f"{where}: changing population or mode")
     if not re.fullmatch("[0-9a-f]{16}", row["state_hash"]):
         raise ValueError(f"{where}: invalid state_hash")

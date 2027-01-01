@@ -23,7 +23,14 @@ candidates p95_candidates hottest hits max_candidates hub_a hub_b""".split()
 def read_trace(path):
     with open(path, encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream, strict=True)
-        if next(reader, None) != HEADER:
+        header = next(reader, None)
+        if header and len(header) > len(HEADER):
+            # Keep the original summary schema for existing users of check_city.
+            # The extended parser independently validates the telemetry columns.
+            from city_soak import read_trace as extended_rows
+            yield from extended_rows(path)
+            return
+        if header != HEADER:
             raise ValueError(f"{path}: expected Simivo city CSV header")
         for tick, fields in enumerate(reader, 1):
             where = f"{path}: tick {tick}"
@@ -120,11 +127,13 @@ def check_counts(row, where):
         raise ValueError(f"{where}: invalid queue_max, lookups or rerouted")
     if row["hub_a"] + row["hub_b"] > entities - vehicles or not 0 < row["hottest"] <= entities:
         raise ValueError(f"{where}: invalid pedestrian hubs or hottest bucket")
-    # With 32 queries the nearest-rank P95 is the second largest candidate count.
+    # Bound the total from the nearest rank and the maximum.
+    n = row["queries"]
+    rank = (95 * n + 99) // 100
     p95, peak = row["p95_candidates"], row["max_candidates"]
     if not (
-        row["queries"] == 32 and 0 < p95 <= peak <= entities
-        and p95 + peak <= row["candidates"] <= 31 * p95 + peak
+        n in (32, 320, 3200, 32000) and 0 < p95 <= peak <= entities
+        and (n - rank) * p95 + peak <= row["candidates"] <= rank * p95 + (n - rank) * peak
         and 0 < row["hits"] <= row["candidates"]
     ):
         raise ValueError(f"{where}: invalid queries, candidates or hits")
@@ -147,7 +156,7 @@ class Run:
             raise ValueError(f"{where}: expected consecutive tick in phase {phase}")
         size = row["entities"], row["vehicles"]
         prev = self.overall.last
-        if row["seed"] != 0x13579BDF or row["mode"] not in ("baseline", "parallel", "indexed", "packed", "optimized"):
+        if row["seed"] != 0x13579BDF or row["mode"] not in ("baseline", "parallel", "indexed", "packed", "optimized", "hot", "hold"):
             raise ValueError(f"{where}: invalid seed or mode")
         if prev and row["mode"] != prev["mode"]:
             raise ValueError(f"{where}: changing mode")
