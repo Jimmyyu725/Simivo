@@ -1,0 +1,12 @@
+[package]
+name = "simivo-traffic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic single-lane traffic rings with exact fixed-step batching for Simivo"
+
+[lints]
+workspace = true

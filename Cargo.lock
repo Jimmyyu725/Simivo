@@ -2573,6 +2573,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "simivo-spatial"
+version = "0.1.0"
+
+[[package]]
+name = "simivo-traffic"
+version = "0.1.0"
+
+[[package]]
 name = "sirocco"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

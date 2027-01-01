@@ -1,0 +1,12 @@
+[package]
+name = "simivo-spatial"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic integer point queries and shared-destination road routing for Simivo"
+
+[lints]
+workspace = true
