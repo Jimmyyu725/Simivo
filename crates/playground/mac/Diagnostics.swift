@@ -91,6 +91,8 @@ extension Playground {
         case 79: if config.battle { attack() }
         case 85: click("pause")
         case 91: key("=")
+        case 101: if options.exercise { key("=") }
+        case 108: if options.exercise { key("-") }
         case 111: key("-")
         case 118: if !config.battle { key("j") }
         case 136: click(alt)

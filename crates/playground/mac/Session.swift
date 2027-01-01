@@ -29,6 +29,11 @@ struct Options {
     var scenario = Scenario()
     var folder: URL?
     var smoke = false
+    var exercise = false
+    var motion = false
+    var raw = false
+    var speed = 1.0
+    var automatedInput: Bool { smoke || exercise }
     var frames = 421
     var automatic: Bool { folder != nil }
     init(_ argv: [String]) throws {
@@ -36,10 +41,20 @@ struct Options {
         var count: Int?
         while let arg = it.next() {
             switch arg {
-            case "--smoke", "--benchmark":
-                guard let path = it.next(), folder == nil, !path.isEmpty else { throw problem("需要新的输出目录") }
+            case "--smoke", "--benchmark", "--motion", "--exercise":
+                guard let path = it.next(), folder == nil, !path.isEmpty, !path.hasPrefix("-") else {
+                    throw problem("需要新的输出目录")
+                }
                 folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
                 smoke = arg == "--smoke"
+                exercise = arg == "--exercise"
+                motion = arg == "--motion"
+            case "--raw": raw = true
+            case "--speed":
+                guard let value = Double(it.next() ?? ""), [0.25, 0.5, 1, 2, 4].contains(value) else {
+                    throw problem("倍率无效")
+                }
+                speed = value
             case "--scene":
                 guard let name = it.next(), ["city", "battle", "sandbox"].contains(name) else {
                     throw problem("场景无效")
@@ -55,7 +70,9 @@ struct Options {
                 }
                 frames = n
             default:
-                if arg.hasPrefix("--") { throw problem("未知选项 \(arg)") }
+                if arg.range(of: "^-psn_[0-9]+_[0-9]+$", options: .regularExpression) == nil {
+                    throw problem("未知参数 \(arg)")
+                }
             }
         }
         scenario.count = count ?? scenario.sizes[0]
@@ -64,8 +81,9 @@ struct Options {
             scenario.battle
             ? (32...50000).contains(n) && n % 2 == 0 : ((scenario.city ? 4096 : 1)...1_000_000).contains(n)
         guard valid else { throw problem("单位总数超出场景范围") }
-        if smoke && frames < 240 { throw problem("交互检查至少需要 240 帧") }
-        if !smoke && automatic && frames < 361 { throw problem("稳态测量至少需要 361 帧") }
+        if motion && n < 32 { throw problem("轨迹采样至少需要 32 个单位") }
+        if automatedInput && frames < 240 { throw problem("交互检查至少需要 240 帧") }
+        if !automatedInput && automatic && frames < 361 { throw problem("稳态测量至少需要 361 帧") }
     }
 }
 
@@ -75,7 +93,8 @@ final class Trace {
     private let records: FileHandle
     private let display: FileHandle
     private let times: FileHandle
-    init(_ folder: URL) throws {
+    private let motionLog: FileHandle?
+    init(_ folder: URL, motion: Bool) throws {
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         func output(_ name: String) throws -> FileHandle {
@@ -87,9 +106,16 @@ final class Trace {
         records = try output("frames.csv")
         display = try output("presented.csv")
         times = try output("gpu.csv")
+        motionLog = motion ? try output("motion.csv") : nil
+        if let f = motionLog {
+            line(
+                f,
+                "frame,drawable_id,scene,generation,tick,slot,actor_generation,alive,visible,continuous,alpha,prev_x,prev_y,x,y,draw_x,draw_y,angle,reason,previous_tick,previous_ns,time_ns,render_ns,target_ns,latest_tick,center_x,center_y,scale,px_zoom,screen_x,screen_y,in_view"
+            )
+        }
         line(
             records,
-            "frame,submit_ns,scene,count,generation,tick,steps,dropped,speed,paused,sim_ns,selected,queued,jam,engaged_a,engaged_b,projectiles,impacts,state_hash,visible,key,drawable_id,pending_ns"
+            "frame,submit_ns,scene,count,generation,tick,steps,dropped,speed,paused,sim_ns,selected,queued,jam,engaged_a,engaged_b,projectiles,impacts,state_hash,visible,key,drawable_id,pending_ns,dropped_total,in_flight,sim_clock_ns,from_tick,to_tick,alpha,render_ns,target_ns,reason,request_id,apply_ns,pack_ns"
         )
         line(display, "frame,drawable_id,presented_ns,callback_ns")
         line(times, "frame,gpu_ns,status")
@@ -99,6 +125,7 @@ final class Trace {
         guard let data = try? json(item) else { return }
         events.write(data + Data([10]))
     }
+    func motionRows(_ rows: String) { motionLog?.write(Data(rows.utf8)) }
     func frame(_ row: String) { line(records, row) }
     func present(_ row: String) { line(display, row) }
     func gpu(_ row: String) { line(times, row) }
@@ -106,6 +133,8 @@ final class Trace {
         try json(values).write(to: folder.appendingPathComponent(name), options: .withoutOverwriting)
     }
     func close() {
+        try? motionLog?.synchronize()
+        try? motionLog?.close()
         for f in [events, records, display, times] {
             try? f.synchronize()
             try? f.close()
@@ -114,6 +143,9 @@ final class Trace {
 }
 
 struct Frame: Decodable {
+    let wire, snapshotVersion, sceneID, previousTick, previousNS, timeNS, applyNS, packNS: Int
+    let probeGenerations: [UInt32]
+    let visibleEnemies: Int
     let tick, generation, steps, simNS, count, selected, selectedVehicles, queued, moving, arrived: Int
     let extent: CGFloat
     let hash, scene: String
@@ -125,7 +157,7 @@ struct Frame: Decodable {
 struct Packet {
     let info: Frame
     let raw: Info
-    let points, field: MTLBuffer
+    let points, motion, field: MTLBuffer
 }
 
 final class Host {
@@ -165,13 +197,19 @@ final class Host {
                 try bytes.withUnsafeMutableBytes { try receive($0.baseAddress!, Int(length)) }
                 let info = try JSONDecoder().decode(Frame.self, from: bytes)
                 guard let raw = try JSONSerialization.jsonObject(with: bytes) as? Info,
-                    (0...8_000_000).contains(info.markers), [0, 10000, 16384].contains(info.field),
+                    info.wire == 2, info.snapshotVersion == 1, info.probeGenerations.count == 8,
+                    info.count > 0, info.markers >= info.count, info.markers <= 8_000_000,
+                    info.field == (info.scene == "city" ? 10000 : info.scene == "battle" ? 16384 : 0),
+                    info.previousTick == max(0, info.tick - 1), info.tick >= 0, info.tick <= Int.max / 20_000_000,
+                    info.timeNS == info.tick * 20_000_000, info.previousNS == info.previousTick * 20_000_000,
+                    let motion = device.makeBuffer(length: max(4, info.markers * 4), options: .storageModeShared),
                     let points = device.makeBuffer(length: max(4, info.markers * 4), options: .storageModeShared),
                     let field = device.makeBuffer(length: max(4, info.field), options: .storageModeShared)
                 else { throw problem("创建 Metal 快照失败") }
                 try receive(points.contents(), info.markers * 4)
+                try receive(motion.contents(), info.markers * 4)
                 try receive(field.contents(), info.field)
-                return Packet(info: info, raw: raw, points: points, field: field)
+                return Packet(info: info, raw: raw, points: points, motion: motion, field: field)
             }
             DispatchQueue.main.async { then(result) }
         }

@@ -4,11 +4,14 @@ extension Playground {
     func enqueue(_ action: String, _ a: [CGFloat] = [], _ b: [CGFloat] = [], radius: CGFloat = 0) {
         guard packet != nil && !needsReset && pending.count < 128 else { return }
         sequence += 1
+        arrivals[sequence] = clockNS()
         var cmd: Info = ["action": action, "id": sequence, "radius": radius]
         if !a.isEmpty { cmd["a"] = a }
         if !b.isEmpty { cmd["b"] = b }
         pending.append(cmd)
-        record("intent", cmd)
+        var log = cmd
+        log["ns"] = arrivals[sequence]
+        record("intent", log)
     }
     @objc func population(_ item: NSMenuItem) {
         var next = config
@@ -40,6 +43,7 @@ extension Playground {
             menu.popUp(positioning: nil, at: CGPoint(x: bounds.width - 196, y: 50), in: self)
         case "reset": load(config)
         case "pause": changePause(!paused)
+        case "motion": smoothing.toggle()
         case "step":
             changePause(true)
             singles += 1
@@ -73,7 +77,7 @@ extension Playground {
                 J 制造或解除拥堵    R 重置    Esc 关闭
                 1 城市    2 会战    3 沙盒
                 会战：Z 方阵    X 横队    C 楔形    G 交战区    V 迷雾    H 血条
-                缩放至近景查看血条。关闭迷雾仅改变显示，不改变索敌规则。
+                缩放至近景查看血条。V 仅切换地表暗幕，不显示隐蔽目标。I 切换平滑。
                 """
             if let window { alert.beginSheetModal(for: window) }
         default: break
@@ -108,7 +112,8 @@ extension Playground {
             }
             let names = [
                 " ": "pause", "n": "step", "-": "slower", "=": "faster", "+": "faster",
-                "1": "city", "2": "battle", "3": "sandbox", "j": "jam", "f": "fit", "g": "front", "r": "reset",
+                "i": "motion", "1": "city", "2": "battle", "3": "sandbox", "j": "jam", "f": "fit", "g": "front",
+                "r": "reset",
                 "v": "fog", "h": "health", "z": "box", "x": "line", "c": "wedge", "\u{7f}": "clear",
             ]
             if let key = names[k] {

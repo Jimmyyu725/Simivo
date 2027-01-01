@@ -27,6 +27,14 @@ final class Playground: NSView, MTKViewDelegate {
     var config: Scenario
     var packet: Packet?
     var camera = Camera()
+    var prior: Packet?
+    var clock = MotionClock()
+    var smoothing = true
+    var reserved = 0, retiredDrops = 0, requestID = 0, displayedRequest = 0
+    var arrivals: [Int: UInt64] = [:]
+    var feedbackReady: [Int] = []
+    var inputMs: Double = 0
+    var lastImpactRequest = -1
     var speed: Double = 1
     var speedLabel: String { "\(fmt(speed,speed<0.5 ? 2:speed<1 ? 1:0))×" }
     var paused = false, health = true, fog = true
@@ -52,11 +60,13 @@ final class Playground: NSView, MTKViewDelegate {
     init(options: Options) throws {
         self.options = options
         config = options.scenario
-        trace = try options.folder.map(Trace.init)
+        trace = try options.folder.map { try Trace($0, motion: options.motion) }
         let r = try Renderer(allowReadback: options.smoke)
         renderer = r
         host = try Host(r.device)
         super.init(frame: NSRect(x: 0, y: 0, width: 1180, height: 762))
+        smoothing = !options.raw
+        speed = options.speed
         wantsLayer = true
         addSubview(renderer.view)
         renderer.view.delegate = self
@@ -101,11 +111,24 @@ final class Playground: NSView, MTKViewDelegate {
         let initWorld = needsReset
         let ticks = initWorld ? 0 : (paused ? min(singles, 8) : min(8, Int(debt / 20_000_000)))
         if !initWorld && ticks == 0 && pending.isEmpty { return }
+        let before = debt
+        requestID += 1
+        let reqID = requestID
+        reserved = ticks
+        let sent = clockNS()
         if paused { singles -= ticks } else if !initWorld { debt -= Double(ticks) * 20_000_000 }
         let req: Info = [
             "scene": config.scene, "count": config.count, "dense": config.dense, "reset": initWorld,
-            "steps": ticks, "commands": Array(pending.prefix(128)),
+            "wire": 2, "steps": ticks, "commands": Array(pending.prefix(128)),
         ]
+        if trace != nil {
+            record(
+                "dispatch",
+                [
+                    "request_id": reqID, "before_ns": UInt64(before), "after_ns": UInt64(debt),
+                    "requested_steps": ticks, "sent_ns": sent, "commands": pending.map { $0["id"] ?? 0 },
+                ])
+        }
         pending.removeFirst(min(128, pending.count))
         let mark = epochID
         inFlight = true
@@ -113,6 +136,7 @@ final class Playground: NSView, MTKViewDelegate {
         host.update(req) { [weak self] result in
             guard let s = self else { return }
             s.inFlight = false
+            s.reserved = 0
             if s.ending { return }
             if s.epochID != mark {
                 s.updateHost()
@@ -121,7 +145,9 @@ final class Playground: NSView, MTKViewDelegate {
             do {
                 let current = try result.get()
                 let v = current.info
-                guard v.scene == s.config.scene, v.count == s.config.count, v.steps == ticks else {
+                guard v.scene == s.config.scene, v.sceneID == s.config.index + 1, v.count == s.config.count,
+                    v.steps == ticks
+                else {
                     throw problem("快照与请求不匹配")
                 }
                 if initWorld {
@@ -139,7 +165,26 @@ final class Playground: NSView, MTKViewDelegate {
                             "selected": v.selected, "jam": v.jam, "queued": v.queued, "hash": v.hash,
                         ])
                 }
+                if let old = s.packet {
+                    guard v.generation == old.info.generation && v.tick == old.info.tick + ticks else {
+                        throw problem("跨世界或乱序快照")
+                    }
+                    if ticks > 0 { s.prior = old.info.tick == v.previousTick ? old : nil }
+                }
                 s.packet = current
+                s.displayedRequest = reqID
+                if s.trace != nil {
+                    s.record(
+                        "published",
+                        [
+                            "request_id": reqID, "sent_ns": sent, "applyNS": v.applyNS, "simNS": v.simNS,
+                            "packNS": v.packNS,
+                            "wire": v.wire, "snapshotVersion": v.snapshotVersion, "sceneID": v.sceneID,
+                            "previousNS": v.previousNS, "timeNS": v.timeNS, "hits": v.hits,
+                            "impactFirst": current.raw["impactFirst"] ?? NSNull(),
+                            "impactLast": current.raw["impactLast"] ?? NSNull(),
+                        ])
+                }
                 s.renderer.view.isHidden = false
                 if ticks > 0 { s.simMs = Double(v.simNS) / Double(ticks) / 1e6 }
                 for receipt in current.raw["receipts"] as? [Info] ?? [] { s.received(receipt) }
@@ -160,6 +205,7 @@ final class Playground: NSView, MTKViewDelegate {
     }
     func received(_ receipt: Info) {
         record("receipt", receipt)
+        if let id = receipt["id"] as? Int, arrivals[id] != nil { feedbackReady.append(id) }
         let action = receipt["action"] as? String ?? ""
         let count = receipt["affected"] as? Int ?? 0
         feedbackError = receipt["ok"] as? Bool != true
@@ -178,6 +224,18 @@ final class Playground: NSView, MTKViewDelegate {
         needsDisplay = true
     }
     func load(_ scene: Scenario) {
+        record(
+            "retire",
+            [
+                "pending_ns": UInt64(debt), "in_flight": reserved, "dropped": dropped,
+                "dropped_total": retiredDrops + dropped, "unpresented": arrivals.keys.sorted(),
+            ])
+        retiredDrops += dropped
+        arrivals.removeAll()
+        feedbackReady.removeAll()
+        inputMs = 0
+        prior = nil
+        clock = MotionClock()
         epochID += 1
         config = scene
         needsReset = true
@@ -244,6 +302,7 @@ final class Playground: NSView, MTKViewDelegate {
             "submissions": frameID, "presented": presentationCount - invalidPresents,
             "callbacks": presentationCount, "invalidPresent": invalidPresents, "gpuCompleted": gpuCount,
             "missingDrawables": drawableMisses, "simTick": packet?.info.tick ?? 0, "dropped": dropped,
+            "dropped_total": retiredDrops + dropped, "input_pending": arrivals.keys.sorted(),
             "elapsedNS": clockNS() - startNS, "captured": Array(captured).sorted(),
         ]
         result["status"] = failed ? "failed" : "complete"
@@ -272,9 +331,11 @@ final class Playground: NSView, MTKViewDelegate {
         let now = clockNS()
         let dt = lastWall == 0 ? 0 : Double(now - lastWall)
         lastWall = now
+        var skipped = false
         if !paused {
             debt += dt * speed
             let extra = max(0, Int(debt / 20_000_000) - 8)
+            skipped = extra > 0
             dropped += extra
             debt -= Double(extra) * 20_000_000
         }
@@ -314,14 +375,22 @@ final class Playground: NSView, MTKViewDelegate {
             hit = SIMD4(
                 Float(point.x * sc), Float(point.y * sc), 1 - Float(now - time) / 850_000_000, attack ? 1 : 0)
         }
+        let phase = clock.project(
+            generation: v.generation, tick: v.tick, debt: debt, reserved: reserved,
+            speed: speed, canUsePrior: prior?.info.tick == v.previousTick, paused: paused, smoothing: smoothing,
+            jumped: skipped)
+        let pair = phase.prior ? (prior ?? snap) : snap
+        let receipts = feedbackReady
         let u = MapUniform(
             center: SIMD2(Float(camera.center.x), Float(camera.center.y)),
             viewport: SIMD2(Float(pix.width), Float(pix.height)), zoom: Float(camera.zoom * sc),
             scale: Float(sc), extent: Float(camera.extent), mode: Float(config.index),
             fog: fog ? 1 : 0, health: health ? 1 : 0, crowd: v.count >= 100000 ? 1 : 0,
-            jam: v.jam ? 1 : 0, box: rect, ping: hit)
+            jam: v.jam ? 1 : 0, box: rect, ping: hit, alpha: phase.alpha, slots: UInt32(v.count),
+            trace: options.motion ? 1 : 0, dense: v.dense ? 1 : 0,
+            ack: SIMD4(receipts.isEmpty ? 0 : 1, feedbackError ? 1 : 0, 0, 0))
         let capture = options.smoke && needsCapture(v)
-        guard let submit = renderer.prepare(snap, u, capture: capture) else {
+        guard let submit = renderer.prepare(snap, pair: pair, u, capture: capture) else {
             drawableMisses += 1
             updateHost()
             return
@@ -330,10 +399,17 @@ final class Playground: NSView, MTKViewDelegate {
         let drawable = submit.drawable
         if !ready {
             ready = true
-            let source = options.smoke ? "NSWindow.sendEvent/local" : (options.automatic ? "none" : "window")
+            let source =
+                options.smoke
+                ? "NSWindow.sendEvent/local"
+                : (options.exercise
+                    ? "NSWindow.sendEvent/local/no-capture" : (options.automatic ? "none" : "window"))
             let meta: Info = [
                 "pid": getpid(), "enginePid": host.process.processIdentifier,
                 "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "unknown",
+                "wire": v.wire, "snapshotVersion": v.snapshotVersion, "motionProbe": options.motion,
+                "smoothing": smoothing, "speed": speed,
+                "probeSource": "Metal probe buffer consumed by vertices; world units, rounded down on wire",
                 "source": Bundle.main.object(forInfoDictionaryKey: "SimivoSource") ?? "unknown",
                 "scene": v.scene, "count": v.count, "dense": v.dense, "input": source, "fixedStepNS": 20_000_000,
                 "device": renderer.device.name, "backend": "Metal", "scale": sc, "width": pix.width,
@@ -358,13 +434,24 @@ final class Playground: NSView, MTKViewDelegate {
         let token = epochID
         let n = v.tick - lastDrawTick
         lastDrawTick = v.tick
+        let probe = submit.probe.map {
+            MotionProbe(
+                current: snap, pair: pair, output: $0, info: phase,
+                scale: u.scale, zoom: u.zoom, center: u.center, width: u.viewport.x, height: u.viewport.y,
+                frame: id, drawable: UInt(did))
+        }
         if trace != nil {
             let visible = window.occlusionState.contains(.visible) ? 1 : 0
             let lead =
                 "\(id),\(clockNS()),\(v.scene),\(v.count),\(v.generation),\(v.tick),\(n),\(dropped),\(speed),\(paused ? 1:0)"
             let acts =
                 "\(n>0 ? v.simNS:0),\(v.selected),\(v.queued),\(v.jam ? 1:0),\(v.engaged[0]),\(v.engaged[1]),\(v.bullets),\(v.hits)"
-            trace?.frame("\(lead),\(acts),\(v.hash),\(visible),\(window.isKeyWindow ? 1:0),\(did),\(UInt64(debt))")
+            let clockRow =
+                "\(retiredDrops+dropped),\(reserved),\(Int(phase.logical)),\(phase.previousTick),\(phase.tick),\(phase.alpha),\(Int(phase.cursor)),\(Int(phase.target)),\(phase.reason)"
+            let costRow = "\(displayedRequest),\(v.applyNS),\(v.packNS)"
+            trace?.frame(
+                "\(lead),\(acts),\(v.hash),\(visible),\(window.isKeyWindow ? 1:0),\(did),\(UInt64(debt)),\(clockRow),\(costRow)"
+            )
         }
         drawable.addPresentedHandler { [weak self] d in
             let timestamp = d.presentedTime
@@ -376,6 +463,21 @@ final class Playground: NSView, MTKViewDelegate {
                 if !valid { s.invalidPresents += 1 }
                 s.trace?.present("\(id),\(did),\(valid ? UInt64(timestamp*1e9):0),\(called)")
                 if valid && s.epochID == token {
+                    let ns = UInt64(timestamp * 1e9)
+                    for receiptID in receipts {
+                        if let received = s.arrivals[receiptID], ns >= received {
+                            s.inputMs = Double(ns - received) / 1e6
+                            s.arrivals.removeValue(forKey: receiptID)
+                            s.feedbackReady.removeAll { $0 == receiptID }
+                            s.record(
+                                "feedback",
+                                [
+                                    "id": receiptID, "frame": id, "drawable_id": did, "input_ns": received,
+                                    "presented_ns": ns,
+                                    "tick": v.tick, "input_ms": s.inputMs, "visual": "ack-stripe",
+                                ])
+                        }
+                    }
                     if let prev = s.presentTimes.last, timestamp > prev {
                         s.interval = (timestamp - prev) * 1000
                         s.history.append(s.interval)
@@ -395,6 +497,7 @@ final class Playground: NSView, MTKViewDelegate {
             let status = cmd.status.rawValue
             DispatchQueue.main.async {
                 guard let s = self else { return }
+                if let probe { s.trace?.motionRows(probe.rows()) }
                 s.gpuCount += 1
                 s.trace?.gpu("\(id),\(UInt64(elapsed*1e9)),\(status)")
                 if status != MTLCommandBufferStatus.completed.rawValue {
@@ -420,7 +523,7 @@ final class Playground: NSView, MTKViewDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.finishIfReady(true) }
             return
         }
-        if options.smoke { drive() }
+        if options.automatedInput { drive() }
         updateHost()
     }
 }

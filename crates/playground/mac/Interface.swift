@@ -17,6 +17,15 @@ func box(_ r: NSRect, _ color: NSColor, _ radius: CGFloat = 0) {
     color.setFill()
     NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
 }
+func stroke(_ r: NSRect, _ color: NSColor, _ radius: CGFloat = 0, _ width: CGFloat = 1) {
+    color.setStroke()
+    let inset = width / 2
+    let path = NSBezierPath(
+        roundedRect: r.insetBy(dx: inset, dy: inset), xRadius: max(0, radius - inset),
+        yRadius: max(0, radius - inset))
+    path.lineWidth = width
+    path.stroke()
+}
 func rule(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat) {
     box(NSRect(x: x, y: y, width: w, height: 1), Paint.dim.withAlphaComponent(0.58))
 }
@@ -70,6 +79,7 @@ extension Playground {
             Hit(name: "step", rect: NSRect(x: 106, y: bar, width: 72, height: 34)),
             Hit(name: "slower", rect: NSRect(x: 197, y: bar, width: 32, height: 34)),
             Hit(name: "faster", rect: NSRect(x: 291, y: bar, width: 32, height: 34)),
+            Hit(name: "motion", rect: NSRect(x: 342, y: bar, width: 78, height: 34)),
             Hit(name: "out", rect: NSRect(x: mapRect.width - 165, y: bar, width: 32, height: 34)),
             Hit(name: "in", rect: NSRect(x: mapRect.width - 82, y: bar, width: 32, height: 34)),
             Hit(name: "fit", rect: NSRect(x: mapRect.width - 44, y: bar, width: 32, height: 34)),
@@ -105,25 +115,32 @@ extension Playground {
         icon("square.3.layers.3d", 23, 19, 24, Paint.ink)
         label("Simivo", 62, 11, 175, 19, Paint.text, .bold)
         label("P L A Y G R O U N D", 63, 35, 175, 9, Paint.faint, .semibold)
-        box(NSRect(x: b * 0.5 - 129, y: 10, width: 258, height: 42), Paint.panel, 12)
-        label("实时监测", x, 83, w, 14, Paint.text, .semibold)
+        let tabs = NSRect(x: b * 0.5 - 129, y: 10, width: 258, height: 42)
+        box(tabs, Paint.panel, 12)
+        stroke(tabs, Paint.dim.withAlphaComponent(0.45), 12)
+        label("实时监测", x, 76, w, 14, Paint.text, .semibold)
         let live = paused ? "已暂停" : (info == nil ? "初始化" : "运行中")
         let dot = paused ? Paint.gold : Paint.mint
-        box(NSRect(x: x + w - 69, y: 81, width: 69, height: 23), dot.withAlphaComponent(0.10), 10)
-        box(NSRect(x: x + w - 60, y: 89, width: 7, height: 7), dot, 4)
-        label(live, x + w - 47, 84, 43, 11, dot, .medium)
-        label(presentHz > 0 ? fmt(presentHz, 1) : "—", x, 109, 117, 35, Paint.text, .medium, .left, true)
-        label("呈现 FPS · 目标 \(renderer.view.preferredFramesPerSecond)", x, 154, 116, 11, Paint.faint)
-        label(!paused && rate == 0 && startTick == 0 ? "—" : fmt(rate, 1), x + 122, 109, w - 122, 35, Paint.mint, .medium, .left, true)
-        label("模拟步 / 秒", x + 122, 154, 110, 11, Paint.faint)
-        let chart = NSRect(x: x, y: 179, width: w, height: 43)
+        let badge = NSRect(x: x + w - 69, y: 74, width: 69, height: 23)
+        box(badge, dot.withAlphaComponent(0.10), 10)
+        stroke(badge, dot.withAlphaComponent(0.28), 10)
+        box(NSRect(x: x + w - 60, y: 82, width: 7, height: 7), dot, 4)
+        label(live, x + w - 47, 77, 43, 11, dot, .medium)
+        label(presentHz > 0 ? fmt(presentHz, 1) : "—", x, 102, 117, 35, Paint.text, .medium, .left, true)
+        label("呈现 FPS · 目标 \(renderer.view.preferredFramesPerSecond)", x, 146, 116, 11, Paint.faint)
+        label(
+            !paused && rate == 0 && startTick == 0 ? "—" : fmt(rate, 1), x + 122, 102, w - 122, 35, Paint.mint,
+            .medium, .left, true)
+        label("模拟步 / 秒", x + 122, 146, 110, 11, Paint.faint)
+        let chart = NSRect(x: x, y: 168, width: w, height: 38)
         box(chart, Paint.bg, 6)
+        stroke(chart, Paint.dim.withAlphaComponent(0.45), 6)
         if history.count > 1 {
             let path = NSBezierPath()
             for (i, n) in history.enumerated() {
                 let p = CGPoint(
                     x: x + 4 + (w - 8) * CGFloat(i) / CGFloat(history.count - 1),
-                    y: chart.maxY - 4 - CGFloat(min(1, n / 36)) * 35)
+                    y: chart.maxY - 4 - CGFloat(min(1, n / 36)) * 30)
                 if i == 0 { path.move(to: p) } else { path.line(to: p) }
             }
             path.lineWidth = 1.45
@@ -134,18 +151,19 @@ extension Playground {
             label(key, x, y, 108, 12, Paint.faint)
             label(value, x + 100, y, w - 100, 12, tint, .medium, .right, true)
         }
-        pair("呈现间隔", interval > 0 ? fmt(interval, 2) + " ms" : "—", 231)
-        pair("CPU · 模拟每步", simMs > 0 ? fmt(simMs, 2) + " ms" : "—", 253)
-        pair("GPU · 绘制", gpuMs > 0 ? fmt(gpuMs, 2) + " ms" : "—", 275)
-        pair("内存 · 双进程", rss > 0 ? fmt(rss, 0) + " MiB" : "—", 297)
+        pair("呈现间隔", interval > 0 ? fmt(interval, 2) + " ms" : "—", 214)
+        pair("CPU · 模拟每步", simMs > 0 ? fmt(simMs, 2) + " ms" : "—", 235)
+        pair("GPU · 绘制", gpuMs > 0 ? fmt(gpuMs, 2) + " ms" : "—", 256)
+        pair("输入 · 首呈现", inputMs.isFinite && inputMs > 0 ? fmt(inputMs, 2) + " ms" : "—", 277)
+        pair("内存 · 双进程", rss > 0 ? fmt(rss, 0) + " MiB" : "—", 298)
         rule(x, 326, w)
         label(config.heading, x, 339, 140, 14, Paint.text, .semibold)
         label("T  " + num(info?.tick ?? 0), x + 105, 340, w - 105, 12, Paint.faint, .medium, .right, true)
-        let names = config.battle ? ["我方存活", "对方存活"] : (config.city ? ["行人", "车辆"] : ["移动中", "已排队"])
+        let names = config.battle ? ["我方存活", "可见对手"] : (config.city ? ["行人", "车辆"] : ["移动中", "已排队"])
         let a =
             config.battle
             ? info?.alive.first ?? 0 : (config.city ? config.count - config.count / 10 : (info?.moving ?? 0))
-        let c = config.battle ? info?.alive.last ?? 0 : (config.city ? config.count / 10 : (info?.queued ?? 0))
+        let c = config.battle ? info?.visibleEnemies ?? 0 : (config.city ? config.count / 10 : (info?.queued ?? 0))
         for i in 0...1 {
             let left = x + CGFloat(i) * 122
             let col = i == 0 ? Paint.mint : (config.battle ? Paint.coral : Paint.gold)
@@ -154,18 +172,18 @@ extension Playground {
             label(num(i == 0 ? a : c), left, 390, 112, 18, col, .semibold, .left, true)
         }
         pair(
-            config.battle ? "正在交战" : "本步等待",
-            num(config.battle ? info?.engaged.reduce(0, +) ?? 0 : (info?.queued ?? 0)), 416)
+            config.battle ? "我方交战" : "本步等待",
+            num(config.battle ? info?.engaged.first ?? 0 : (info?.queued ?? 0)), 416)
         let end = bounds.height - 65
-        let sy: CGFloat = config.battle ? 565 : 530
-        if sy + 38 < end {
+        let sy: CGFloat = config.battle ? 562 : 530
+        if sy + 34 < end {
             rule(x, sy, w)
-            pair("已选择", num(info?.selected ?? 0), sy + 12, Paint.lime)
+            pair("已选择", num(info?.selected ?? 0), sy + 11, Paint.lime)
         }
-        if sy + 66 < end {
-            label(feedback, x, sy + 36, w, 12, feedbackError ? Paint.coral : Paint.faint, .medium)
+        if sy + 60 < end {
+            label(feedback, x, sy + 35, w, 12, feedbackError ? Paint.coral : Paint.faint, .medium)
         }
-        if sy + 101 < end {
+        if sy + 95 < end {
             let tips = config.battle ? "右键移动   ·   按住 ⇧ 右键攻击" : "左键框选   ·   右键下达移动指令"
             label(tips, x, end - 31, w, 11, Paint.faint)
         }
@@ -173,10 +191,6 @@ extension Playground {
         label(
             fmt(Double(camera.zoom / camera.fit), 1) + "×", mapRect.width - 133, bar + 8, 51, 12, Paint.faint,
             .medium, .center, true)
-        let slot = mapRect.width - 518
-        if slot > 86 {
-            label("已选  " + num(info?.selected ?? 0), 340, bar + 7, slot, 13, Paint.lime, .medium, .center, true)
-        }
         for item in controls() {
             let r = item.rect
             var active = false
@@ -209,6 +223,10 @@ extension Playground {
                 symbol = "forward.end"
             case "slower", "out": symbol = "minus"
             case "faster", "in": symbol = "plus"
+            case "motion":
+                title = smoothing ? "平滑" : "原步"
+                symbol = smoothing ? "waveform.path" : "stairs"
+                active = smoothing
             case "fit": symbol = "viewfinder"
             case "help":
                 title = "键鼠操作说明"
@@ -245,6 +263,7 @@ extension Playground {
             let ink = primary ? Paint.ink : (active ? Paint.mint : Paint.text)
             let color = primary ? Paint.mint : (active ? Paint.mint.withAlphaComponent(0.16) : Paint.button)
             box(r, color, 8)
+            if active && !primary { stroke(r, Paint.mint.withAlphaComponent(0.32), 8) }
             if title.isEmpty {
                 icon(symbol, r.midX - 8, r.midY - 8, 16, ink)
             } else {

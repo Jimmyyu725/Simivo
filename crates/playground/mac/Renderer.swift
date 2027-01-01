@@ -6,6 +6,9 @@ struct MapUniform {
     var zoom, scale, extent, mode: Float
     var fog, health, crowd, jam: Float
     var box, ping: SIMD4<Float>
+    var alpha: Float
+    var slots, trace, dense: UInt32
+    var ack: SIMD4<Float>
 }
 struct Capture {
     let storage: MTLBuffer
@@ -28,6 +31,8 @@ final class Renderer {
     let device: MTLDevice
     let view: MTKView
     private let queue: MTLCommandQueue
+    private let probePipeline: MTLComputePipelineState
+    private let nullProbe: MTLBuffer
     private let terrain, markers, overlay: MTLRenderPipelineState
     init(allowReadback: Bool) throws {
         guard let d = MTLCreateSystemDefaultDevice(),
@@ -50,17 +55,23 @@ final class Renderer {
             c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             return try d.makeRenderPipelineState(descriptor: p)
         }
+        guard let compute = lib.makeFunction(name: "resolveProbes") else { throw problem("缺少运动采样着色器") }
+        probePipeline = try d.makeComputePipelineState(function: compute)
         terrain = try pipeline("fullPlane", "ground", false)
         markers = try pipeline("markers", "dotInk", true)
         overlay = try pipeline("fullPlane", "overlay", true)
         device = d
         queue = q
+        guard let scratch = d.makeBuffer(length: 128, options: .storageModeShared) else {
+            throw problem("Metal 采样器初始化失败")
+        }
+        nullProbe = scratch
         view = MTKView(frame: .zero, device: d)
         view.colorPixelFormat = .bgra8Unorm
         view.framebufferOnly = !allowReadback
         view.isPaused = true
         view.autoResizeDrawable = true
-        precondition(MemoryLayout<MapUniform>.stride == 80)
+        precondition(MemoryLayout<MapUniform>.stride == 112)
     }
 
     func followDisplay(_ screen: NSScreen?) {
@@ -75,13 +86,33 @@ final class Renderer {
         let buffer: MTLCommandBuffer
         let drawable: CAMetalDrawable
         let capture: Capture?
+        let probe: MTLBuffer?
     }
-    func prepare(_ packet: Packet, _ uniforms: MapUniform, capture: Bool) -> Submission? {
+    func prepare(_ packet: Packet, pair: Packet, _ uniforms: MapUniform, capture: Bool) -> Submission? {
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-            let buffer = queue.makeCommandBuffer(), let enc = buffer.makeRenderCommandEncoder(descriptor: pass)
+            let buffer = queue.makeCommandBuffer()
         else { return nil }
         var u = uniforms
         let bytes = MemoryLayout<MapUniform>.stride
+        var probe: MTLBuffer?
+        if u.trace != 0 {
+            guard let dst = device.makeBuffer(length: 8 * 16, options: .storageModeShared),
+                let compute = buffer.makeComputeCommandEncoder()
+            else { return nil }
+            probe = dst
+            compute.setComputePipelineState(probePipeline)
+            compute.setBuffer(packet.points, offset: 0, index: 0)
+            compute.setBytes(&u, length: bytes, index: 1)
+            compute.setBuffer(packet.motion, offset: 0, index: 2)
+            compute.setBuffer(dst, offset: 0, index: 3)
+            compute.setBuffer(packet.field, offset: 0, index: 4)
+            compute.setBuffer(pair.points, offset: 0, index: 5)
+            compute.setBuffer(pair.motion, offset: 0, index: 6)
+            let eight = MTLSize(width: 8, height: 1, depth: 1)
+            compute.dispatchThreads(eight, threadsPerThreadgroup: eight)
+            compute.endEncoding()
+        }
+        guard let enc = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         enc.setRenderPipelineState(terrain)
         enc.setFragmentBytes(&u, length: bytes, index: 0)
         enc.setFragmentBuffer(packet.field, offset: 0, index: 1)
@@ -89,6 +120,11 @@ final class Renderer {
         enc.setRenderPipelineState(markers)
         enc.setVertexBuffer(packet.points, offset: 0, index: 0)
         enc.setVertexBytes(&u, length: bytes, index: 1)
+        enc.setVertexBuffer(packet.motion, offset: 0, index: 2)
+        enc.setVertexBuffer(probe ?? nullProbe, offset: 0, index: 3)
+        enc.setVertexBuffer(packet.field, offset: 0, index: 4)
+        enc.setVertexBuffer(pair.points, offset: 0, index: 5)
+        enc.setVertexBuffer(pair.motion, offset: 0, index: 6)
         // City exports the vehicle prefix first. Paint it over pedestrians at all zoom levels.
         let cars = packet.info.scene == "city" ? packet.info.count / 10 : 0
         if packet.info.markers > cars {
@@ -97,7 +133,7 @@ final class Renderer {
         if cars > 0 {
             enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: cars)
         }
-        if u.box.z > 0 || u.ping.z > 0 {
+        if u.box.z > 0 || u.ping.z > 0 || u.ack.x > 0 {
             enc.setRenderPipelineState(overlay)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         }
@@ -119,6 +155,6 @@ final class Renderer {
                 copy = Capture(storage: dst, width: w, height: h, stride: row)
             }
         }
-        return Submission(buffer: buffer, drawable: drawable, capture: copy)
+        return Submission(buffer: buffer, drawable: drawable, capture: copy, probe: probe)
     }
 }

@@ -1,10 +1,13 @@
 //! A small, synchronous, single-writer scene service for the bundled Mac client.
 //! Exactly one request can be in flight. Stdout is a binary protocol; diagnostics use stderr.
+mod wire;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
-use simivo_scenes::{Command, Formation, Scenario, Simulation};
+use simivo_scenes::{Command, Formation, MAX_BATCH_STEPS, Scenario, Simulation};
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
+use wire::{Heading, XY_MASK, actor_marker, impact_key, marker, motion_word, probe_generations};
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -16,6 +19,8 @@ enum Mode {
 
 #[derive(Deserialize)]
 struct Request {
+    #[serde(default)]
+    wire: u8,
     scene: Mode,
     count: usize,
     dense: bool,
@@ -41,7 +46,7 @@ struct Intent {
 impl Request {
     fn scenario(&self) -> Result<Scenario, String> {
         let n = self.count;
-        if self.steps > 8 || self.commands.len() > 256 {
+        if self.steps > MAX_BATCH_STEPS || self.commands.len() > 256 {
             return Err("request limit exceeded".into());
         }
         match self.scene {
@@ -55,16 +60,6 @@ impl Request {
     }
 }
 
-// Bits 0..11: x, 12..23: y, 24..26: type, 27..29: HP quarters,
-// 30: selected, 31: visible to team A. All coordinate conversion is display-only.
-fn marker(pos: [f32; 2], kind: u32, hp: u8, selected: bool, visible: bool) -> u32 {
-    let [x, y] = pos.map(|v| v.clamp(0., 4095.) as u32);
-    x | y << 12
-        | kind << 24
-        | u32::from(hp.min(100).div_ceil(25)) << 27
-        | u32::from(selected) << 30
-        | u32::from(visible) << 31
-}
 fn dispatch(sim: &mut Simulation, intent: &Intent) -> Value {
     let before = sim.metrics();
     let mut target = None;
@@ -120,6 +115,8 @@ struct Host {
     simulation: Option<Simulation>,
     profile: Option<(Mode, usize, bool)>,
     points: Vec<u32>,
+    motion: Vec<u32>,
+    headings: Vec<Heading>,
     field: Vec<u8>,
 }
 
@@ -136,22 +133,55 @@ impl Host {
             self.profile = Some(profile);
         }
         let s = self.simulation.as_mut().expect("initialized scene");
-        let responses = q.commands.iter().map(|c| dispatch(s, c)).collect::<Vec<_>>();
-        let start = Instant::now();
-        for _ in 0..q.steps {
-            s.step();
+        let v2 = q.wire == 2;
+        let battle = q.scene == Mode::Battle;
+        let mut responses = Vec::with_capacity(q.commands.len());
+        let apply_start = Instant::now();
+        for command in &q.commands {
+            let start = Instant::now();
+            let mut receipt = dispatch(s, command);
+            if v2 {
+                receipt["applyNS"] = (start.elapsed().as_nanos() as u64).into();
+            }
+            responses.push(receipt);
         }
-        let elapsed = start.elapsed().as_nanos() as u64;
+        let apply_ns = apply_start.elapsed().as_nanos() as u64;
+        let sim_start = Instant::now();
+        let mut events = s.advance(q.steps)?;
+        let sim_ns = sim_start.elapsed().as_nanos() as u64;
+
+        let pack_start = Instant::now();
+        let stamp = s.frame_stamp();
         let m = s.metrics();
         self.points.clear();
+        self.motion.clear();
         self.field.clear();
+        if v2 {
+            // Visibility belongs to the event's step, not the final fog grid.
+            events.retain(|event| event.visible);
+            let markers = q.count + s.projectiles().len() + events.len();
+            self.points.reserve(markers);
+            self.motion.reserve(markers);
+            if battle {
+                self.headings.resize(q.count, Heading::default());
+            }
+        }
         let mut alive = [0usize; 2];
         let mut cursor_target = None;
+        let mut visible_enemies: usize = 0;
         let mut near = f32::INFINITY;
         let mut sample = None;
         let mut selected_vehicles = 0;
         let center = s.extent() * 0.5;
-        for a in s.actors() {
+        for (a, history) in s.actors().iter().zip(s.motion()) {
+            if v2 {
+                debug_assert_eq!(a.id as usize, self.points.len());
+                let heading = if battle { Some(&mut self.headings[a.id as usize]) } else { None };
+                self.motion.push(motion_word(stamp, a, history, heading));
+            }
+            if v2 || a.hp != 0 {
+                self.points.push(actor_marker(a, battle));
+            }
             if a.hp == 0 {
                 continue;
             }
@@ -161,36 +191,34 @@ impl Host {
                     sample = Some((a.id, a.generation, a.pos));
                 }
             }
-            let enemy = q.scene == Mode::Battle && a.team == 1;
+            let enemy = battle && a.team == 1;
             alive[usize::from(enemy)] += 1;
-            let k = match q.scene {
-                Mode::Battle => {
-                    if enemy {
-                        3
-                    } else {
-                        2
-                    }
-                }
-                _ if a.vehicle => 1,
-                _ => 0,
-            };
             if enemy && a.visible {
+                visible_enemies += 1;
                 let d = (a.pos[0] - center).abs() + (a.pos[1] - center).abs();
                 if d < near {
                     near = d;
                     cursor_target = Some(a.pos);
                 }
             }
-            self.points.push(marker(a.pos, k, a.hp, a.selected, !enemy || a.visible));
         }
         let population = self.points.len();
-        for (k, effects) in [(4, s.projectiles()), (6, s.impacts())] {
+        // R4 includes all final-step effects, even on a paused read.
+        let legacy_hits = if v2 { &[] } else { s.impacts() };
+        for (k, effects) in [(4, s.projectiles()), (6, legacy_hits)] {
             for effect in effects {
-                let visible = q.scene != Mode::Battle || fog_visible(s.fog(), effect.pos);
+                let visible = !battle || fog_visible(s.fog(), effect.pos);
                 self.points.push(marker(effect.pos, k + u32::from(effect.team == 1), 0, false, visible));
             }
         }
-        if q.scene == Mode::Battle {
+        if v2 {
+            for event in &events {
+                self.points.push(marker(event.pos, 6 + u32::from(event.team == 1), 0, false, true));
+            }
+            self.motion.extend(self.points[population..].iter().map(|point| point & XY_MASK));
+            debug_assert_eq!(self.motion.len(), self.points.len());
+        }
+        if battle {
             if s.fog().len() != 128 * 128 {
                 return Err("unexpected fog grid".into());
             }
@@ -201,15 +229,38 @@ impl Host {
             }
             self.field.extend(s.queues().iter().map(|&q| q.min(255) as u8));
         }
-        Ok(json!({
-            "selectionHash":format!("{:016x}",s.selection_hash()),"sample":sample,"selectedVehicles":selected_vehicles,"tick":m.tick,"generation":m.generation,"hash":format!("{:016x}",m.state_hash),
-            "steps":q.steps,"simNS":elapsed,"extent":s.extent(),"count":q.count,
+        let hits = if v2 { events.len() } else { legacy_hits.len() };
+        let mut header = json!({
+            "selectionHash":format!("{:016x}",s.selection_hash()),"sample":sample,"selectedVehicles":selected_vehicles,
+            "tick":stamp.tick,"generation":stamp.world_generation,"hash":format!("{:016x}",m.state_hash),
+            "steps":q.steps,"simNS":sim_ns,"extent":s.extent(),"count":q.count,
             "scene":match q.scene{ Mode::Battle=>"battle",Mode::City=>"city",Mode::Sandbox=>"sandbox" },
             "dense":q.dense,"selected":m.selected,"jam":m.jam,"queued":m.queued,"moving":m.moving,
             "arrived":m.arrived,"engaged":m.engaged,"alive":alive,"markers":self.points.len(),
             "population":population,"field":self.field.len(),"bullets":s.projectiles().len(),
-            "hits":s.impacts().len(),"enemy":cursor_target,"receipts":responses
-        }))
+            "hits":hits,"enemy":cursor_target,"receipts":responses
+        });
+        if v2 {
+            header["wire"] = 2.into();
+            header["visibleEnemies"] = visible_enemies.into();
+            header["snapshotVersion"] = stamp.version.into();
+            header["sceneID"] = stamp.scene_id.into();
+            header["previousTick"] = stamp.previous_tick.into();
+            header["previousNS"] = stamp.previous_ns.into();
+            header["timeNS"] = stamp.time_ns.into();
+            header["applyNS"] = apply_ns.into();
+            header["probeGenerations"] = json!(probe_generations(s.actors()));
+            header["impactFirst"] = json!(events.first().map(impact_key));
+            header["impactLast"] = json!(events.last().map(impact_key));
+            header["packNS"] = (pack_start.elapsed().as_nanos() as u64).into();
+        }
+        Ok(header)
+    }
+
+    fn write_body(&self, out: &mut impl Write) -> io::Result<()> {
+        out.write_all(bytemuck::cast_slice(&self.points))?;
+        out.write_all(bytemuck::cast_slice(&self.motion))?;
+        out.write_all(&self.field)
     }
 }
 fn fog_visible(fog: &[u8], pos: [f32; 2]) -> bool {
@@ -229,8 +280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let header = serde_json::to_vec(&response)?;
         out.write_all(&u32::try_from(header.len())?.to_le_bytes())?;
         out.write_all(&header)?;
-        out.write_all(bytemuck::cast_slice(&host.points))?;
-        out.write_all(&host.field)?;
+        host.write_body(&mut out)?;
         out.flush()?;
     }
     Ok(())
@@ -248,7 +298,15 @@ mod tests {
     }
     #[test]
     fn limits_are_checked_before_allocation() {
-        let mut q = Request { scene: Mode::Battle, count: 1001, dense: true, reset: false, steps: 1, commands: vec![] };
+        let mut q = Request {
+            wire: 0,
+            scene: Mode::Battle,
+            count: 1001,
+            dense: true,
+            reset: false,
+            steps: 1,
+            commands: vec![],
+        };
         assert!(q.scenario().is_err());
         q.count = 50000;
         assert!(q.scenario().is_ok());
@@ -262,7 +320,92 @@ mod contracts {
     use super::*;
 
     fn req(scene: Mode, count: usize, steps: u8) -> Request {
-        Request { scene, count, steps, reset: false, dense: false, commands: Vec::new() }
+        Request { wire: 0, scene, count, steps, reset: false, dense: false, commands: Vec::new() }
+    }
+
+    #[test]
+    fn wire_is_opt_in_per_request_and_body_is_planar() {
+        let mut host = Host::default();
+        let mut q = req(Mode::Battle, 32, 3);
+        q.wire = 2;
+        q.commands.push(serde_json::from_str(r#"{"id":1,"action":"clear"}"#).unwrap());
+        let r = host.process(q).unwrap();
+        assert_eq!(r["wire"], 2);
+        assert_eq!(r["snapshotVersion"], 1);
+        assert_eq!(r["sceneID"], 2);
+        assert_eq!(r["previousTick"], 2);
+        assert_eq!(r["previousNS"], 40_000_000);
+        assert_eq!(r["timeNS"], 60_000_000);
+        assert_eq!(r["probeGenerations"].as_array().unwrap().len(), 8);
+        for name in ["applyNS", "simNS", "packNS"] {
+            assert!(r[name].is_u64());
+        }
+        assert!(r["applyNS"].as_u64().unwrap() >= r["receipts"][0]["applyNS"].as_u64().unwrap());
+        let mut body = Vec::new();
+        host.write_body(&mut body).unwrap();
+        let bytes = r["markers"].as_u64().unwrap() as usize * 4;
+        assert_eq!(&body[..bytes], bytemuck::cast_slice::<_, u8>(&host.points));
+        assert_eq!(&body[bytes..2 * bytes], bytemuck::cast_slice::<_, u8>(&host.motion));
+        assert_eq!(&body[2 * bytes..], host.field.as_slice());
+
+        let old = serde_json::from_str(
+            r#"{"scene":"battle","dense":false,"count":32,"reset":false,"steps":0,
+            "commands":[{"id":2,"action":"clear"}]}"#,
+        )
+        .unwrap();
+        let r4 = host.process(old).unwrap();
+        assert_eq!(r4["tick"], r["tick"]);
+        assert_eq!(r4["hash"], r["hash"]);
+        assert!(r4.get("wire").is_none());
+        assert!(r4["receipts"][0].get("applyNS").is_none());
+        body.clear();
+        host.write_body(&mut body).unwrap();
+        assert_eq!(body.len(), host.points.len() * 4 + 128 * 128);
+    }
+
+    #[test]
+    fn battle_batches_keep_dead_slots_and_only_new_visible_hits() {
+        let mut host = Host::default();
+        let mut reference = Simulation::new(Scenario::Battle { side: 128, dense: true }).unwrap();
+        let batch = |steps| Request { wire: 2, dense: true, ..req(Mode::Battle, 256, steps) };
+        let mut saw_hit = false;
+        let mut saw_death = false;
+        for _ in 0..25 {
+            let events = reference.advance(8).unwrap();
+            let visible: Vec<_> = events.iter().filter(|e| e.visible).collect();
+            let r = host.process(batch(8)).unwrap();
+            assert_eq!(r["population"], 256);
+            assert_eq!(r["hits"], visible.len());
+            assert_eq!(r["impactFirst"], json!(visible.first().copied().map(impact_key)));
+            assert_eq!(r["impactLast"], json!(visible.last().copied().map(impact_key)));
+            let start = 256 + reference.projectiles().len();
+            assert_eq!(host.points.len(), start + visible.len());
+            for a in reference.actors() {
+                let slot = a.id as usize;
+                assert_eq!(host.points[slot], actor_marker(a, true));
+                if a.hp == 0 {
+                    saw_death = true;
+                    assert_eq!(host.points[slot] >> 27, 0);
+                    assert_eq!(host.motion[slot] & (XY_MASK | 1 << 31), host.points[slot] & XY_MASK);
+                }
+            }
+            for (point, motion) in host.points[256..].iter().zip(&host.motion[256..]) {
+                assert_eq!(*motion, point & XY_MASK);
+            }
+            if !visible.is_empty() {
+                saw_hit = true;
+                let motion = host.motion[..256].to_vec();
+                let paused = host.process(batch(0)).unwrap();
+                assert_eq!(paused["hits"], 0);
+                assert_eq!(paused["impactFirst"], Value::Null);
+                assert_eq!(paused["impactLast"], Value::Null);
+                assert_eq!(host.motion[..256], motion);
+            }
+            if saw_hit && saw_death {
+                return;
+            }
+        }
+        panic!("expected visible damage and a dead slot in dense battle");
     }
 
     #[test]
