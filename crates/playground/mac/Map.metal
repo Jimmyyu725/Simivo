@@ -115,7 +115,20 @@ vertex Dot markers(uint i [[vertex_id]], device const uint* items [[buffer(0)]],
         color=float4(1,.72,.32,.96);r=clamp(z*11,6.,29.);
     }
     if(!seen&&s.fog>.5&&s.mode==1)clip=float2(4);
-    if(sel){r=max(r,unit?10.:7.);color=float4(.91,1.,.47,1);}
+    // At map scale a fixed highlight floods the streets. Keep vehicle cores amber
+    // and only grow the ring at close zoom. Selection does not cull actors.
+    if(sel){
+        if(unit){
+            color=float4(.85,1.,.44,.98);
+            r=max(r,5.);
+        } else if(type==1){
+            color=float4(1.,.66,.17,1.);
+            r=clamp(5.5*z,3.9,10.);
+        } else {
+            color=float4(.79,1.,.50,s.crowd>.5?.50:.82);
+            r=clamp(4.5*z,s.crowd>.5?.95:2.25,7.);
+        }
+    }
     float hp=((packed>>27)&7u)*.25;
     return {float4(clip,0,1),max(1.,r*s.scale),color,float4(type,hp,float(sel),float(s.health>.5&&unit&&r>=9.))};
 }
@@ -137,7 +150,10 @@ fragment float4 dotInk(Dot d [[stage_in]],float2 uv [[point_coord]]) {
         return float4(d.tint.rgb,clamp(1.0-abs(r-.32)*6.,.0,1.));
     }
     if(r>.50&&d.size>2.)discard_fragment();
-    if(d.data.z>.5&&r>.27&&r<.36)discard_fragment();
+    if(d.data.z>.5 && d.size>6.){
+        if(r>.37)return float4(.81,1.,.47,.82);
+        if(r>.28)discard_fragment();
+    }
     return d.tint;
 }
 fragment float4 overlay(Back in [[stage_in]], constant State &s [[buffer(0)]]) {

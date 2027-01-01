@@ -114,7 +114,7 @@ extension Playground {
         label(live, x + w - 47, 84, 43, 11, dot, .medium)
         label(presentHz > 0 ? fmt(presentHz, 1) : "—", x, 109, 117, 35, Paint.text, .medium, .left, true)
         label("呈现 FPS", x, 154, 116, 11, Paint.faint)
-        label(fmt(rate, 1), x + 122, 109, w - 122, 35, Paint.mint, .medium, .left, true)
+        label(!paused && rate == 0 && startTick == 0 ? "—" : fmt(rate, 1), x + 122, 109, w - 122, 35, Paint.mint, .medium, .left, true)
         label("模拟步 / 秒", x + 122, 154, 110, 11, Paint.faint)
         let chart = NSRect(x: x, y: 179, width: w, height: 43)
         box(chart, Paint.bg, 6)

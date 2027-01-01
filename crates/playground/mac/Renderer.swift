@@ -82,8 +82,13 @@ final class Renderer {
         enc.setRenderPipelineState(markers)
         enc.setVertexBuffer(packet.points, offset: 0, index: 0)
         enc.setVertexBytes(&u, length: bytes, index: 1)
-        if packet.info.markers > 0 {
-            enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: packet.info.markers)
+        // City exports the vehicle prefix first. Paint it over pedestrians at all zoom levels.
+        let cars = packet.info.scene == "city" ? packet.info.count / 10 : 0
+        if packet.info.markers > cars {
+            enc.drawPrimitives(type: .point, vertexStart: cars, vertexCount: packet.info.markers - cars)
+        }
+        if cars > 0 {
+            enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: cars)
         }
         if u.box.z > 0 || u.ping.z > 0 {
             enc.setRenderPipelineState(overlay)
