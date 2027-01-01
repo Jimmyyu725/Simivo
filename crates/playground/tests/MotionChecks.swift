@@ -45,6 +45,24 @@ struct MotionChecks {
                 precondition((0...1).contains(result.alpha) && result.cursor <= Double(tick) * MotionClock.step)
             }
         }
+        var fast = MotionClock()
+        func test(_ tick: Int, _ speed: Double, _ hz: Int, paused: Bool = false) -> Phase {
+            fast.project(
+                generation: 7, tick: tick, debt: 14_000_000, reserved: 0, speed: speed, canUsePrior: true,
+                paused: paused, smoothing: true, jumped: false, displayHz: hz)
+        }
+        _ = test(104, 4, 120)
+        let r = test(105, 4, 120)
+        let t = test(106, 4, 120)
+        precondition(r.reason == "fast" && r.alpha == 1 && t.cursor > r.cursor && t.progress == "advanced")
+        precondition(test(106, 4, 120).progress == "held_no_tick")
+        precondition(test(107, 2, 120).progress == "held_new_tick")
+        precondition(test(108, 2, 120).reason == "blend")
+        precondition(test(109, 2, 60).reason == "fast")
+        precondition(test(109, 2, 120).cursor == 109 * MotionClock.step)
+        precondition(test(110, 4, 120, paused: true).reason == "paused")
+        precondition(test(111, 1, 120).reason == "blend")
+        print("OK: 4x latest endpoint, 2x at 120/60, switch, pause and held accounting")
         print(
             "OK: double reset, reserved step retirement, drop totals, 2000 monotonic samples, pause/step and cuts")
     }

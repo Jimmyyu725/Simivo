@@ -115,7 +115,7 @@ final class Trace {
         }
         line(
             records,
-            "frame,submit_ns,scene,count,generation,tick,steps,dropped,speed,paused,sim_ns,selected,queued,jam,engaged_a,engaged_b,projectiles,impacts,state_hash,visible,key,drawable_id,pending_ns,dropped_total,in_flight,sim_clock_ns,from_tick,to_tick,alpha,render_ns,target_ns,reason,request_id,apply_ns,pack_ns"
+            "frame,submit_ns,scene,count,generation,tick,steps,dropped,speed,paused,sim_ns,selected,queued,jam,engaged_a,engaged_b,projectiles,impacts,state_hash,visible,key,drawable_id,pending_ns,dropped_total,in_flight,sim_clock_ns,from_tick,to_tick,alpha,render_ns,target_ns,reason,request_id,apply_ns,pack_ns,cursor_state"
         )
         line(display, "frame,drawable_id,presented_ns,callback_ns")
         line(times, "frame,gpu_ns,status")

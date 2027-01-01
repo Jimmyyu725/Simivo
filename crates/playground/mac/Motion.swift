@@ -28,16 +28,18 @@ struct Phase {
     let alpha: Float
     let prior: Bool
     let reason: String
+    let progress: String
 }
 
 struct MotionClock {
     static let step = 20_000_000.0
     private var world = -1
     private var rendered = 0.0
+    private var lastTick = -1
     mutating func project(
         generation: Int, tick: Int, debt: Double, reserved: Int,
         speed: Double, canUsePrior: Bool, paused: Bool, smoothing: Bool,
-        jumped: Bool, reserveNS: Double = 20_000_000
+        jumped: Bool, reserveNS: Double = 20_000_000, displayHz: Int = 120
     ) -> Phase {
         let interval = Self.step
         let end = Double(tick) * interval
@@ -48,7 +50,10 @@ struct MotionClock {
         }
         let clock = end + debt + Double(reserved) * interval
         // One logic step plus up to one extra step for the pipe and drawable.
-        let target = max(0, clock - interval - speed * reserveNS)
+        // At or above the requested display cadence, accelerated simulation
+        // advances by whole ticks. Never invent a blend to inflate motion counts.
+        let fast = speed > 1 && speed * 50 >= Double(max(1, displayHz))
+        let target = fast ? end : max(0, clock - interval - speed * reserveNS)
         let reason: String
         if paused {
             reason = "paused"
@@ -56,6 +61,8 @@ struct MotionClock {
             reason = "raw"
         } else if changed || tick == 0 {
             reason = "reset"
+        } else if fast {
+            reason = "fast"
         } else if jumped {
             reason = "break"
         } else {
@@ -65,6 +72,9 @@ struct MotionClock {
         let value = reason == "blend" ? min(end, max(floor, target, rendered)) : end
         let stalled = value <= rendered && !changed
         precondition(value >= rendered && value <= end, "non-monotonic motion cursor")
+        let progress =
+            changed ? "initial" : (!stalled ? "advanced" : (tick > lastTick ? "held_new_tick" : "held_no_tick"))
+        lastTick = tick
         rendered = value
         let prior = canUsePrior && value < end - interval
         let to = tick - (prior ? 1 : 0)
@@ -73,7 +83,8 @@ struct MotionClock {
         return Phase(
             previousTick: from, tick: to, target: target, logical: clock, cursor: value,
             alpha: a, prior: prior,
-            reason: reason == "blend" && value == end ? (stalled ? "stall" : "endpoint") : reason)
+            reason: reason == "blend" && value == end ? (stalled ? "stall" : "endpoint") : reason,
+            progress: progress)
     }
 }
 

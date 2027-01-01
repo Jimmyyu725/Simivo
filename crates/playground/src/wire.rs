@@ -30,6 +30,8 @@ pub(super) struct Heading {
     world: u64,
     tick: u64,
     generation: u32,
+    eligible: bool,
+    drawable: bool,
     incoming: u8,
     outgoing: u8,
 }
@@ -50,14 +52,30 @@ impl Heading {
         } else {
             incoming
         };
-        *self = Self { world: stamp.world_generation, tick: stamp.tick, generation: a.generation, incoming, outgoing };
+        *self = Self {
+            world: stamp.world_generation,
+            tick: stamp.tick,
+            generation: a.generation,
+            eligible: continuous,
+            drawable: a.hp > 0 && a.visible,
+            incoming,
+            outgoing,
+        };
         incoming
     }
 }
 
 // Bits 0..23: previous XY, 24..30: heading at that endpoint, 31: continuous.
 pub(super) fn motion_word(stamp: FrameStamp, a: &Actor, history: &Motion, heading: Option<&mut Heading>) -> u32 {
-    let continuous = stamp.tick != 0 && history.continuous && a.hp != 0 && a.visible;
+    // Multi-step replies may first expose a new generation after its first
+    // movement. Even a legal final pair must not inherit a retired slot's pose.
+    let packet_ok = heading.as_deref().is_none_or(|slot| {
+        slot.world == 0
+            || (slot.world == stamp.world_generation
+                && slot.generation == a.generation
+                && if slot.tick == stamp.tick { slot.eligible } else { slot.drawable })
+    });
+    let continuous = packet_ok && stamp.tick != 0 && history.continuous && a.hp != 0 && a.visible;
     let previous = if continuous { history.previous } else { a.pos };
     let direction = heading.map_or(0, |slot| slot.sample(stamp, a, previous, continuous));
     xy(previous) | u32::from(direction) << 24 | u32::from(continuous) << 31
@@ -132,6 +150,21 @@ mod tests {
         a.generation += 1;
         assert_eq!(direction(1, 7, &a, &up), 64);
         assert_eq!(direction(2, 7, &a, &rest), 64);
+    }
+
+    #[test]
+    fn first_batch_after_respawn_is_a_cut_even_when_the_last_two_ticks_were_live() {
+        let mut cache = Heading::default();
+        let mut a = Actor { visible: true, hp: 100, pos: [973., 1270.], ..Actor::default() };
+        let m = Motion { previous: [970., 1270.], continuous: true };
+        motion_word(stamp(1, 33), &a, &m, Some(&mut cache));
+        a.generation = 1;
+        for _ in 0..2 {
+            let v = motion_word(stamp(1, 36), &a, &m, Some(&mut cache));
+            assert_eq!(v >> 31, 0);
+            assert_eq!(v & XY_MASK, xy(a.pos));
+        }
+        assert_eq!(motion_word(stamp(1, 37), &a, &m, Some(&mut cache)) >> 31, 1);
     }
 
     #[test]

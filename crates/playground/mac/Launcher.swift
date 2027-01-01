@@ -15,9 +15,11 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     static func main() {
+        var interactive = false
         do {
             signal(SIGPIPE, SIG_IGN)
             let options = try Options(CommandLine.arguments)
+            interactive = !options.automatic
             guard let instance = try SingleInstance(automatic: options.automatic) else { return }
             // Older builds share a bundle ID but predate the lock. Do not
             // close or replace a legacy process already in the user's session.
@@ -47,6 +49,10 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !options.automatic { DistributedNotificationCenter.default().removeObserver(runner) }
         } catch {
             FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+            if interactive {
+                _ = NSApplication.shared
+                NSAlert(error: error).runModal()
+            }
             exit(2)
         }
     }

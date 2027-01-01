@@ -425,7 +425,8 @@ final class Playground: NSView, MTKViewDelegate {
         let phase = clock.project(
             generation: v.generation, tick: v.tick, debt: debt, reserved: reserved,
             speed: speed, canUsePrior: prior?.info.tick == v.previousTick, paused: paused, smoothing: smoothing,
-            jumped: skipped, reserveNS: config.city && config.count >= 500000 ? 32_000_000 : 20_000_000)
+            jumped: skipped, reserveNS: config.city && config.count >= 500000 ? 32_000_000 : 20_000_000,
+            displayHz: view.preferredFramesPerSecond)
         let pair = phase.prior ? (prior ?? snap) : snap
         let receipts = feedbackReady
         let u = MapUniform(
@@ -503,7 +504,7 @@ final class Playground: NSView, MTKViewDelegate {
                 "\(n>0 ? v.simNS:0),\(v.selected),\(v.queued),\(v.jam ? 1:0),\(v.engaged[0]),\(v.engaged[1]),\(v.bullets),\(v.hits)"
             let clockRow =
                 "\(retired.dropped+dropped),\(waiting),\(Int(phase.logical)),\(phase.previousTick),\(phase.tick),\(phase.alpha),\(Int(phase.cursor)),\(Int(phase.target)),\(phase.reason)"
-            let costRow = "\(displayedRequest),\(v.applyNS),\(v.packNS)"
+            let costRow = "\(displayedRequest),\(v.applyNS),\(v.packNS),\(phase.progress)"
             trace?.frame(
                 "\(lead),\(acts),\(v.hash),\(visible),\(window.isKeyWindow ? 1:0),\(did),\(UInt64(backlog)),\(clockRow),\(costRow)"
             )
