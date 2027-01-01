@@ -8,9 +8,18 @@ repository.workspace = true
 publish.workspace = true
 description = "Synthetic two-faction battle workload with deterministic fixed steps"
 
+[features]
+default = ["benchmark"]
+benchmark = ["simivo/gpu", "dep:wgpu"]
+
+[[bin]]
+name = "simivo-battle"
+path = "src/main.rs"
+required-features = ["benchmark"]
+
 [dependencies]
-simivo = { path = "../..", default-features = false, features = ["gpu"] }
-wgpu.workspace = true
+simivo = { path = "../..", default-features = false }
+wgpu = { workspace = true, optional = true }
 
 [lints]
 workspace = true

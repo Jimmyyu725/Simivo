@@ -2783,6 +2783,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "simivo-scenes"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "simivo-battle",
+ "simivo-city",
+ "simivo-core",
+ "simivo-sandbox",
+ "simivo-spatial",
+]
+
+[[package]]
 name = "simivo-spatial"
 version = "0.1.0"
 

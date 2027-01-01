@@ -1,4 +1,4 @@
-use crate::{Pos, RANGE, SIZE, Unit, fog::Fog, mix};
+use crate::{Order, Pos, RANGE, SIZE, Unit, fog::Fog, mix};
 
 const CELL: usize = 16;
 const WIDTH: usize = SIZE as usize / CELL;
@@ -104,6 +104,16 @@ impl Targeting {
     }
 
     pub fn step(&mut self, units: &mut [Unit], fog: &Fog, tick: u64) -> (usize, usize, [usize; 2]) {
+        self.step_with_orders(units, fog, tick, &[])
+    }
+
+    pub(crate) fn step_with_orders(
+        &mut self,
+        units: &mut [Unit],
+        fog: &Fog,
+        tick: u64,
+        orders: &[Option<Order>],
+    ) -> (usize, usize, [usize; 2]) {
         self.index(units, fog);
         let mut evaluated = 0;
         let mut aims = 0;
@@ -116,14 +126,22 @@ impl Targeting {
             }
             evaluated += 1;
             let team = u.team as usize;
-            let target = u
-                .target
-                .filter(|&i| {
-                    units.get(i).is_some_and(|v| {
+            let target = match orders.get(id).copied().flatten() {
+                Some(Order::Attack { target: i, .. }) => units
+                    .get(i)
+                    .is_some_and(|v| {
                         v.alive() && v.team != u.team && u.pos.d2(v.pos) <= RANGE2 && fog.visible(u.team, v.pos)
                     })
-                })
-                .or_else(|| self.acquire(units, team, u.pos, mix(id as u32 ^ tick as u32) as usize));
+                    .then_some(i),
+                _ => u
+                    .target
+                    .filter(|&i| {
+                        units.get(i).is_some_and(|v| {
+                            v.alive() && v.team != u.team && u.pos.d2(v.pos) <= RANGE2 && fog.visible(u.team, v.pos)
+                        })
+                    })
+                    .or_else(|| self.acquire(units, team, u.pos, mix(id as u32 ^ tick as u32) as usize)),
+            };
             let goal = if let Some(i) = target {
                 engaged[team] += 1;
                 units[i].pos
@@ -184,5 +202,21 @@ mod tests {
         units[513].pos.y -= 1;
         fog.update(&units, 2);
         assert_eq!(targeting.step(&mut units, &fog, 2), (514, 514, [0, 0]));
+    }
+
+    #[test]
+    fn attack_order_overrides_prior_lock_and_clears_out_of_range_target() {
+        let mut units = [unit(0, 0, 0), unit(1, 20, 0), unit(1, 100, 0), unit(1, RANGE + 50, 0)];
+        units[0].target = Some(1);
+        let mut fog = Fog::new();
+        fog.update(&units, 1);
+        let mut targeting = Targeting::new();
+        let orders = [Some(Order::Attack { actor_gen: 0, target: 2, target_gen: 0 }), None, None, None];
+        assert_eq!(targeting.step_with_orders(&mut units, &fog, 1, &orders), (4, 4, [1, 2]));
+        assert_eq!(units[0].target, Some(2));
+
+        let far = [Some(Order::Attack { actor_gen: 0, target: 3, target_gen: 0 }), None, None, None];
+        assert_eq!(targeting.step_with_orders(&mut units, &fog, 2, &far), (4, 4, [0, 2]));
+        assert_eq!(units[0].target, None);
     }
 }

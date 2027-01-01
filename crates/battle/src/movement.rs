@@ -1,9 +1,10 @@
-use crate::{Pos, SIZE, Scene, Unit, center, mix, path::Paths};
+use crate::{Order, Pos, RANGE, SIZE, Scene, Unit, center, mix, path::Paths};
 
 const CELL: i32 = 16;
 const RADIUS: i32 = CELL / 2;
 const STRIDE: usize = (SIZE / CELL) as usize + 2;
 const CAP: usize = 3;
+const CHASE_STOP: i32 = RANGE - 24;
 
 #[derive(Clone, Copy, Default)]
 struct Bucket {
@@ -26,6 +27,17 @@ impl Movement {
     }
 
     pub fn step(&mut self, units: &mut [Unit], paths: &Paths, scene: Scene, tick: u64) -> (usize, usize, usize) {
+        self.step_with_orders(units, paths, scene, tick, &[])
+    }
+
+    pub(crate) fn step_with_orders(
+        &mut self,
+        units: &mut [Unit],
+        paths: &Paths,
+        scene: Scene,
+        tick: u64,
+        orders: &[Option<Order>],
+    ) -> (usize, usize, usize) {
         // Snapshot positions, not references into the array we are about to update.
         // Deterministic reservoir sampling rotates representatives in crowded cells.
         self.grid.fill(Bucket::default());
@@ -44,26 +56,37 @@ impl Movement {
 
         let side = units.len().div_ceil(2);
         let (mut formed, mut evaluated, mut moved) = (0, 0, 0);
-        for (id, unit) in units.iter_mut().enumerate() {
-            if !unit.alive() {
+        for id in 0..units.len() {
+            if !units[id].alive() {
                 continue;
             }
-            let p = unit.pos;
-            let goal = formation(scene, unit, id % side);
-            let guide = paths.guide(unit);
+            let p = units[id].pos;
             let (push, count) = self.separation(id, p);
-            let desired = Pos::new(steer(p.x, goal.x, guide.x, push.x), steer(p.y, goal.y, guide.y, push.y));
-            unit.pos = slide(paths, p, desired);
-            if unit.pos != desired || (unit.pos == p && goal != p) {
-                // Follow the wall in the flow direction, not back toward the blocked slot.
-                let detour = slide(paths, p, guide);
-                if detour != p {
-                    unit.pos = detour;
+            let next = match orders.get(id).copied().flatten() {
+                Some(Order::Move { goal, .. }) => step_ordered(paths, p, goal, push),
+                Some(Order::Attack { target, .. }) => {
+                    let goal = units.get(target).filter(|v| v.alive()).map_or(p, |v| chase_goal(p, v.pos));
+                    step_ordered(paths, p, goal, push)
                 }
-            }
+                None => {
+                    let goal = formation(scene, &units[id], id % side);
+                    let guide = paths.guide(&units[id]);
+                    let desired = Pos::new(steer(p.x, goal.x, guide.x, push.x), steer(p.y, goal.y, guide.y, push.y));
+                    let mut q = slide(paths, p, desired);
+                    if q != desired || (q == p && goal != p) {
+                        // Follow the wall in the flow direction, not back toward the blocked slot.
+                        let detour = slide(paths, p, guide);
+                        if detour != p {
+                            q = detour;
+                        }
+                    }
+                    q
+                }
+            };
+            units[id].pos = next;
             formed += 1;
             evaluated += count;
-            moved += usize::from(unit.pos != p);
+            moved += usize::from(next != p);
         }
         (formed, evaluated, moved)
     }
@@ -115,6 +138,21 @@ fn steer(p: i32, goal: i32, guide: i32, push: i32) -> i32 {
     let delta = goal - p;
     let advance = if delta.abs() > 2 { 2 * delta.signum() + (guide - p).signum() } else { delta };
     p + (advance + push).clamp(-3, 3)
+}
+
+fn chase_goal(p: Pos, target: Pos) -> Pos {
+    if p.d2(target) <= CHASE_STOP * CHASE_STOP { p } else { target }
+}
+
+fn step_ordered(paths: &Paths, p: Pos, goal: Pos, push: Pos) -> Pos {
+    let desired = Pos::new(steer(p.x, goal.x, goal.x, push.x), steer(p.y, goal.y, goal.y, push.y));
+    if let Some(waypoint) = paths.ordered_detour(p, goal, desired) {
+        let detour = slide(paths, p, waypoint);
+        if detour != p {
+            return detour;
+        }
+    }
+    slide(paths, p, desired)
 }
 
 fn slide(paths: &Paths, p: Pos, target: Pos) -> Pos {

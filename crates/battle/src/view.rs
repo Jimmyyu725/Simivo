@@ -1,6 +1,6 @@
 //! Team A's fixed overview. Only verification reads back the completed GPU frame.
 
-use crate::{Pos, SIZE, Unit, fog::Fog};
+use crate::{Battle, Pos, SIZE, Unit, fog::Fog};
 use simivo::gpu::{Headless, IndirectRenderer, RectInstance, headless};
 use std::time::Duration;
 
@@ -97,9 +97,9 @@ impl<'a> View<'a> {
     }
 
     /// Submit one frame per fixed simulation step and wait without mapping buffers.
-    pub fn draw(&mut self, units: &[Unit], fog: &Fog) -> Result<(), String> {
+    pub fn draw(&mut self, battle: &Battle) -> Result<(), String> {
         self.completed = false;
-        let scene = pack(units, fog, &mut self.slots, &mut self.visible)?;
+        let scene = pack(battle.units(), &battle.fog, &mut self.slots, &mut self.visible)?;
         self.renderer.upload(scene)?;
         let submission = self.renderer.draw([0; 2])?;
         let wait = wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(Duration::from_secs(30)) };

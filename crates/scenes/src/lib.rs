@@ -1,0 +1,319 @@
+//! Window-free fixed-step access to the existing City, Battle and Sandbox worlds.
+//! An application owns wall time: pause by not calling [`Simulation::step`].
+pub mod replay;
+mod types;
+pub use types::*;
+
+use simivo_battle::{Battle, Pos, Scene};
+use simivo_city::City;
+use simivo_core::Tick;
+use simivo_sandbox::World;
+use std::time::Duration;
+
+pub const STEP: Duration = Duration::from_millis(20);
+
+enum Engine {
+    City(Box<City>),
+    Battle(Box<Battle>),
+    Sandbox(World),
+}
+
+/// Commands are applied in call order at the boundary before the next step.
+/// Snapshot storage is reused, and cannot be borrowed across a mutation.
+pub struct Simulation {
+    scenario: Scenario,
+    engine: Engine,
+    actors: Vec<Actor>,
+    selected: Vec<usize>,
+    formation: Formation,
+    fog: Vec<u8>,
+    queues: Vec<u32>,
+    projectiles: Vec<Effect>,
+    impacts: Vec<Effect>,
+    metrics: Metrics,
+}
+
+impl Simulation {
+    pub fn new(scenario: Scenario) -> Result<Self, String> {
+        let (engine, count) = match scenario {
+            Scenario::City { entities, vehicles }
+                if (4096..=1_000_000).contains(&entities)
+                    && (1..=100_000).contains(&vehicles)
+                    && vehicles < entities =>
+            {
+                let city = City::new(entities, vehicles, "hot", 32)?;
+                (Engine::City(Box::new(city)), entities)
+            }
+            Scenario::Battle { side, dense } if (16..=25_000).contains(&side) => {
+                let scene = if dense { Scene::Dense } else { Scene::Dispersed };
+                (Engine::Battle(Box::new(Battle::new(scene, side))), side * 2)
+            }
+            Scenario::Sandbox { units } if (1..=1_000_000).contains(&units) => {
+                (Engine::Sandbox(World::new(units)), units)
+            }
+            _ => return Err("invalid population for scenario".into()),
+        };
+        let actors =
+            (0..count).map(|id| Actor { id: id as u32, hp: 100, visible: true, ..Default::default() }).collect();
+        let mut sim = Self {
+            scenario,
+            engine,
+            actors,
+            selected: Vec::new(),
+            formation: Formation::Box,
+            fog: Vec::new(),
+            queues: Vec::new(),
+            projectiles: Vec::new(),
+            impacts: Vec::new(),
+            metrics: Metrics { generation: 1, ..Default::default() },
+        };
+        sim.refresh();
+        sim.metrics.state_hash = 0;
+        Ok(sim)
+    }
+
+    /// Construct the replacement first. A rejected configuration leaves the live world intact.
+    pub fn reset(&mut self, scenario: Scenario) -> Result<(), String> {
+        let generation = self.metrics.generation.checked_add(1).ok_or("world generation exhausted")?;
+        let mut next = Self::new(scenario)?;
+        next.metrics.generation = generation;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn scenario(&self) -> Scenario {
+        self.scenario
+    }
+    pub fn metrics(&self) -> Metrics {
+        self.metrics
+    }
+    pub fn actors(&self) -> &[Actor] {
+        &self.actors
+    }
+    pub fn projectiles(&self) -> &[Effect] {
+        &self.projectiles
+    }
+    pub fn impacts(&self) -> &[Effect] {
+        &self.impacts
+    }
+    /// Team A visibility. Row-major 128 × 128 cells, or empty outside battle.
+    pub fn fog(&self) -> &[u8] {
+        &self.fog
+    }
+    /// City FIFO population after transfers. These are not denied departures.
+    pub fn queues(&self) -> &[u32] {
+        &self.queues
+    }
+    pub fn extent(&self) -> f32 {
+        if matches!(self.scenario, Scenario::City { .. }) { 3200.0 } else { 2048.0 }
+    }
+
+    pub fn step(&mut self) {
+        self.metrics.tick = self.metrics.tick.checked_add(1).expect("scene clock exhausted");
+        let tick = Tick { index: self.metrics.tick, step: STEP };
+        match &mut self.engine {
+            Engine::City(c) => c.step(tick),
+            Engine::Battle(b) => b.step(tick),
+            Engine::Sandbox(s) => s.step(),
+        }
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        let m = &mut self.metrics;
+        match &self.engine {
+            Engine::City(c) => {
+                let Scenario::City { vehicles, .. } = self.scenario else { unreachable!() };
+                let sample = c.sample();
+                m.state_hash = sample.hash;
+                m.queued = sample.traffic.queued;
+                m.moving = sample.traffic.moving;
+                m.arrived = sample.traffic.arrived;
+                for (a, p) in self.actors.iter_mut().zip(c.points()) {
+                    a.pos = [p.x as f32, p.y as f32];
+                    a.vehicle = (a.id as usize) < vehicles;
+                }
+                self.queues.clear();
+                self.queues.extend(c.queues());
+            }
+            Engine::Battle(b) => {
+                m.state_hash = b.frame().hash;
+                m.engaged = b.frame().engaged;
+                m.arrived = 0;
+                m.moving = b.frame().moved;
+                for (a, u) in self.actors.iter_mut().zip(b.units()) {
+                    if !u.alive() || a.generation != u.gen_id {
+                        a.selected = false;
+                    }
+                    a.generation = u.gen_id;
+                    a.pos = [u.pos.x as f32, u.pos.y as f32];
+                    a.team = u.team;
+                    a.hp = u.hp.clamp(0, 100) as u8;
+                    a.visible = u.alive() && (u.team == 0 || b.visible(0, u.pos));
+                }
+                self.selected.retain(|&i| self.actors[i].selected);
+                m.selected = self.selected.len();
+                self.fog.resize(128 * 128, 0);
+                for (i, v) in self.fog.iter_mut().enumerate() {
+                    *v = u8::from(b.visible(0, Pos::new((i % 128) as i32 * 16 + 8, (i / 128) as i32 * 16 + 8)));
+                }
+                let effect = |(p, team): (Pos, u8)| Effect { pos: [p.x as f32, p.y as f32], team };
+                self.projectiles.clear();
+                self.projectiles.extend(b.projectiles().map(effect));
+                self.impacts.clear();
+                self.impacts.extend(b.impacts().map(effect));
+            }
+            Engine::Sandbox(s) => {
+                m.state_hash = s.state_hash();
+                m.queued = s.queued();
+                m.moving = 0;
+                for (a, u) in self.actors.iter_mut().zip(&s.units) {
+                    m.moving += usize::from(m.tick != 0 && a.pos != u.pos);
+                    a.pos = u.pos;
+                }
+            }
+        }
+    }
+
+    /// Reject input delayed across a reset, even when the slot ID exists in both worlds.
+    pub fn apply_at(&mut self, generation: u64, command: Command) -> Result<usize, String> {
+        if generation != self.metrics.generation {
+            return Err("stale world generation".into());
+        }
+        self.apply(command)
+    }
+
+    pub fn apply(&mut self, command: Command) -> Result<usize, String> {
+        let extent = self.extent();
+        let valid = |p: [f32; 2]| p.iter().all(|n| n.is_finite());
+        match command {
+            Command::Clear => {
+                let count = self.selected.len();
+                self.clear_selection();
+                Ok(count)
+            }
+            Command::Select { a, b } => {
+                if !valid(a) || !valid(b) {
+                    return Err("non-finite selection".into());
+                }
+                self.clear_selection();
+                if let Engine::Sandbox(s) = &mut self.engine {
+                    s.select(a, b);
+                    for (id, u) in s.units.iter().enumerate().filter(|(_, u)| u.selected) {
+                        self.actors[id].selected = u.selected;
+                        self.selected.push(id);
+                    }
+                    self.metrics.selected = self.selected.len();
+                    return Ok(self.metrics.selected);
+                }
+                let x = a[0].min(b[0])..=a[0].max(b[0]);
+                let y = a[1].min(b[1])..=a[1].max(b[1]);
+                for (i, actor) in self.actors.iter_mut().enumerate() {
+                    if actor.hp > 0 && actor.team == 0 && x.contains(&actor.pos[0]) && y.contains(&actor.pos[1]) {
+                        actor.selected = true;
+                        self.selected.push(i);
+                    }
+                }
+                self.metrics.selected = self.selected.len();
+                Ok(self.metrics.selected)
+            }
+            Command::Jam(on) => {
+                match &mut self.engine {
+                    Engine::Sandbox(s) => {
+                        if s.jam != on {
+                            s.toggle_jam()
+                        }
+                    }
+                    Engine::City(c) => c.set_jam(on),
+                    Engine::Battle(_) => return Err("battle does not have traffic".into()),
+                }
+                let changed = self.metrics.jam != on;
+                self.metrics.jam = on;
+                Ok(usize::from(changed))
+            }
+            Command::Formation(f) => {
+                self.formation = f;
+                Ok(self.selected.len())
+            }
+            Command::Move { to } => {
+                if !valid(to) || to.iter().any(|&x| x < 0.0 || x >= extent) {
+                    return Err("destination outside the world".into());
+                }
+                if let Engine::Sandbox(s) = &mut self.engine
+                    && self.formation == Formation::Box
+                {
+                    s.order(to);
+                    return Ok(s.selected());
+                }
+                let count = self.selected.iter().filter(|&&id| !self.actors[id].vehicle).count();
+                let mut slot = 0;
+                for &id in &self.selected {
+                    if self.actors[id].vehicle {
+                        continue;
+                    }
+                    let [x, y] = place(self.formation, to, slot, count, extent);
+                    match &mut self.engine {
+                        Engine::City(c) => c.order_move(id, simivo_spatial::Point::new(x as i32, y as i32)),
+                        Engine::Battle(b) => b.order_move(id, Pos::new(x as i32, y as i32)),
+                        Engine::Sandbox(s) => assert!(s.order_unit(id, [x, y])),
+                    }
+                    slot += 1;
+                }
+                Ok(slot)
+            }
+            Command::Attack { target } => {
+                let Engine::Battle(b) = &mut self.engine else { return Err("attack requires battle".into()) };
+                let target = target as usize;
+                if !self.actors.get(target).is_some_and(|a| a.visible && a.hp > 0 && a.team == 1) {
+                    return Err("target is not a visible living opponent".into());
+                }
+                for &id in &self.selected {
+                    b.order_attack(id, target);
+                }
+                Ok(self.selected.len())
+            }
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        if let Engine::Sandbox(s) = &mut self.engine {
+            s.clear_selection();
+        }
+        for id in self.selected.drain(..) {
+            self.actors[id].selected = false;
+        }
+        self.metrics.selected = 0;
+    }
+
+    /// Stable slot order; count and ID generation changes both affect the digest.
+    pub fn selection_hash(&self) -> u64 {
+        self.selected.iter().fold(0xcbf29ce484222325, |h, &id| {
+            let a = self.actors[id];
+            (h ^ ((u64::from(a.generation) << 32) | u64::from(a.id))).wrapping_mul(0x100000001b3)
+        })
+    }
+}
+
+// Place the formation as a whole inside the map. Independently clamping
+// each member would collapse an entire row on the boundary.
+fn place(formation: Formation, center: [f32; 2], i: usize, n: usize, extent: f32) -> [f32; 2] {
+    let width = (n - 1).isqrt() + 1;
+    let columns = match formation {
+        Formation::Line => n.min(width * 4),
+        _ => width,
+    };
+    let rows = n.div_ceil(columns);
+    let gap = (extent * 0.60 / columns.max(rows) as f32).min(6.0);
+    let row = i / columns;
+    let col = i % columns;
+    let wedge = if formation == Formation::Wedge { (row as f32 - (rows - 1) as f32 * 0.5).abs() } else { 0.0 };
+    let span = [
+        (columns - 1) as f32 + if formation == Formation::Wedge { (rows - 1) as f32 * 0.5 } else { 0. },
+        (rows - 1) as f32,
+    ];
+    let offset = [col as f32 + wedge, row as f32];
+    std::array::from_fn(|axis| {
+        let half = span[axis] * gap * 0.5;
+        (center[axis].clamp(half, extent - 1. - half) + offset[axis] * gap - half).clamp(0.0, extent - 1.0)
+    })
+}
