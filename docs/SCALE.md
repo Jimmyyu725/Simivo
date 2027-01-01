@@ -8,6 +8,9 @@ comparisons. The workloads answer different questions: their timings do not add 
 For a single persistent ECS world with live routing, crowds, queries and
 GPU submission, use the [City v1 integrated workload](CITY.md).
 
+The [round-three protocol](ROUND3.md) adds an hour-long soak, a separate
+[unit AI workload](BATTLE.md) and a [desktop sandbox](SANDBOX.md).
+
 ## ECS movement
 
 ```sh

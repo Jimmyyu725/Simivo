@@ -1,5 +1,8 @@
 # City v1: end-to-end load and deterministic replay
 
+For hot-bucket indexing, extended batch sizes and allocation telemetry see
+[round three](ROUND3.md). For interactive selection, see the [sandbox](SANDBOX.md).
+
 This workload runs a fixed population in a single world. It is **not** the sum of
 the timings from the [isolated examples](SCALE.md). It requires a hardware GPU
 with compute, vertex storage reads and indirect drawing. There is no window or
