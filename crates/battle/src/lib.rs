@@ -1,7 +1,11 @@
 //! Original synthetic unit combat library. See docs/BATTLE.md for the measurement contract.
 mod fog;
+#[cfg(test)]
+mod handoff_tests;
 mod movement;
 mod path;
+#[cfg(test)]
+mod regroup_tests;
 mod roster;
 mod target;
 #[cfg(feature = "benchmark")]
