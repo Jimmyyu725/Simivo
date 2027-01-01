@@ -99,10 +99,7 @@ impl Stagger {
         if self.ids.len() == self.limit {
             return Err(StaggerError::Full);
         }
-        let due = self
-            .tick
-            .checked_add(phase(id, period) + 1)
-            .ok_or(StaggerError::TickOverflow)?;
+        let due = self.tick.checked_add(phase(id, period) + 1).ok_or(StaggerError::TickOverflow)?;
         if !self.ids.insert(id) {
             return Err(StaggerError::DuplicateId);
         }
@@ -115,11 +112,8 @@ impl Stagger {
     /// Release one tick of work and serve at most one budget, oldest first.
     pub fn advance(&mut self, run: impl FnMut(Work)) -> Result<Report, StaggerError> {
         self.tick = self.tick.checked_add(1).ok_or(StaggerError::TickOverflow)?;
-        let released = self
-            .releases
-            .iter()
-            .map(|(&period, slots)| slots.get(&(self.tick % period)).copied().unwrap_or(0))
-            .sum();
+        let released =
+            self.releases.iter().map(|(&period, slots)| slots.get(&(self.tick % period)).copied().unwrap_or(0)).sum();
         Ok(self.serve(released, run))
     }
 

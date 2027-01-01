@@ -29,10 +29,7 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Self {
-            center: [MAP / 2.0; 2],
-            zoom: 0.5,
-        }
+        Self { center: [MAP / 2.0; 2], zoom: 0.5 }
     }
 }
 
@@ -72,10 +69,7 @@ fn in_view([x, y]: XY) -> bool {
 }
 
 fn clip([x, y]: XY) -> XY {
-    [
-        x.clamp(0.0, (PANEL as f32).next_down()),
-        y.clamp(TOP as f32, (BOTTOM as f32).next_down()),
-    ]
+    [x.clamp(0.0, (PANEL as f32).next_down()), y.clamp(TOP as f32, (BOTTOM as f32).next_down())]
 }
 
 fn button([x, y]: XY) -> Option<Action> {
@@ -112,10 +106,7 @@ pub struct Controls {
 
 impl Controls {
     pub fn poll(&mut self, window: &Window) -> Vec<Action> {
-        let mut actions = self.keyboard(
-            |key| window.is_key_down(key),
-            |key| window.is_key_pressed(key, KeyRepeat::No),
-        );
+        let mut actions = self.keyboard(|key| window.is_key_down(key), |key| window.is_key_pressed(key, KeyRepeat::No));
         let cursor = window.get_mouse_pos(MouseMode::Pass).map(|(x, y)| [x, y]);
         let buttons = Buttons {
             left: window.get_mouse_down(MouseButton::Left),
@@ -127,11 +118,7 @@ impl Controls {
         actions
     }
 
-    fn keyboard(
-        &mut self,
-        down: impl Fn(Key) -> bool,
-        pressed: impl Fn(Key) -> bool,
-    ) -> Vec<Action> {
+    fn keyboard(&mut self, down: impl Fn(Key) -> bool, pressed: impl Fn(Key) -> bool) -> Vec<Action> {
         if self.selection.is_none() && self.dragging.is_none() {
             let axis = |a, b| (i8::from(down(b)) - i8::from(down(a))) as f32;
             let dx = axis(Key::A, Key::D);
@@ -219,20 +206,13 @@ impl Controls {
 mod tests {
     use super::*;
 
-    const UP: Buttons = Buttons {
-        left: false,
-        middle: false,
-        right: false,
-    };
+    const UP: Buttons = Buttons { left: false, middle: false, right: false };
     const LEFT: Buttons = Buttons { left: true, ..UP };
     const MIDDLE: Buttons = Buttons { middle: true, ..UP };
     const RIGHT: Buttons = Buttons { right: true, ..UP };
 
     fn near(a: XY, b: XY) {
-        assert!(
-            (a[0] - b[0]).abs() < 0.001 && (a[1] - b[1]).abs() < 0.001,
-            "{a:?} != {b:?}"
-        );
+        assert!((a[0] - b[0]).abs() < 0.001 && (a[1] - b[1]).abs() < 0.001, "{a:?} != {b:?}");
     }
 
     #[test]
@@ -300,16 +280,10 @@ mod tests {
         assert_eq!(c.pointer(Some(start), LEFT, 0.0), None);
         assert_eq!(c.pointer(Some(end), LEFT, 1.0), None);
         assert_eq!(c.selection, Some((start, end)));
-        assert_eq!(
-            c.pointer(Some(end), UP, 0.0),
-            Some(Action::Select([560.0, 520.0], [1360.0, 1320.0]))
-        );
+        assert_eq!(c.pointer(Some(end), UP, 0.0), Some(Action::Select([560.0, 520.0], [1360.0, 1320.0])));
         assert!(c.selection.is_none());
         assert_eq!(c.pointer(Some(MID), LEFT, 0.0), None);
-        assert_eq!(
-            c.pointer(Some(MID), UP, 0.0),
-            Some(Action::Select([1016.0; 2], [1032.0; 2]))
-        );
+        assert_eq!(c.pointer(Some(MID), UP, 0.0), Some(Action::Select([1016.0; 2], [1032.0; 2])));
         assert_eq!(c.pointer(Some(MID), LEFT, 0.0), None);
         let Some(Action::Select(_, hi)) = c.pointer(Some([990.0, 670.0]), UP, 0.0) else {
             panic!("expected a clipped selection");
@@ -331,10 +305,7 @@ mod tests {
         assert_eq!(c.pointer(Some(MID), LEFT, 0.0), None);
         assert_eq!(c.pointer(None, UP, 0.0), None);
         assert!(c.selection.is_none());
-        assert_eq!(
-            c.pointer(Some([0.0, 64.0]), RIGHT, 0.0),
-            Some(Action::Order([160.0, 448.0]))
-        );
+        assert_eq!(c.pointer(Some([0.0, 64.0]), RIGHT, 0.0), Some(Action::Order([160.0, 448.0])));
         assert_eq!(c.pointer(Some(MID), RIGHT, 0.0), None);
     }
 

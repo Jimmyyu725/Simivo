@@ -148,9 +148,7 @@ fn traffic(c: &mut Canvas<'_>, world: &World, camera: &Camera) -> usize {
                 continue;
             }
             let [x, y] = camera.screen(unit.pos);
-            if !(-4.0..=PANEL as f32 + 4.0).contains(&x)
-                || !(TOP as f32 - 4.0..=BOTTOM as f32 + 4.0).contains(&y)
-            {
+            if !(-4.0..=PANEL as f32 + 4.0).contains(&x) || !(TOP as f32 - 4.0..=BOTTOM as f32 + 4.0).contains(&y) {
                 continue;
             }
             let [dx, dy] = unit.pos.map(|v| v - MAP * 0.5);
@@ -223,11 +221,7 @@ fn header(c: &mut Canvas<'_>, world: &World, hud: &Hud) {
     c.rect(671, 19, 1, 26, EDGE);
     c.text(696, 28, "SPEED", 1, MUTED);
     c.text(756, 25, &format!("{:.2}x", hud.speed), 2, WHITE);
-    let (status, fg, bg) = if hud.paused {
-        ("PAUSED", YELLOW, 0x393523)
-    } else {
-        ("RUNNING", MINT, 0x123a3a)
-    };
+    let (status, fg, bg) = if hud.paused { ("PAUSED", YELLOW, 0x393523) } else { ("RUNNING", MINT, 0x123a3a) };
     c.rect(884, 14, 196, 36, bg);
     if hud.paused {
         c.rect(919, 25, 4, 14, fg);

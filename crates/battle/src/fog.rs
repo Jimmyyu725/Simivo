@@ -48,9 +48,11 @@ impl Fog {
     }
 
     pub fn digest(&self) -> u64 {
-        self.rows.iter().flatten().flat_map(|row| row.to_le_bytes()).fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        })
+        self.rows
+            .iter()
+            .flatten()
+            .flat_map(|row| row.to_le_bytes())
+            .fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
     }
 }
 

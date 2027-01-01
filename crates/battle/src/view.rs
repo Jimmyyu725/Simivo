@@ -121,7 +121,7 @@ impl<'a> View<'a> {
         // A visible slot may share a pixel with many others, particularly
         // under sustained reinforcement. Report both counts outside timing.
         let occupied = pixels.as_chunks::<4>().0.iter().filter(|rgba| rgba[3] != 0).count();
-        eprintln!("verified_markers={} occupied_pixels={occupied}",ids.len());
+        eprintln!("verified_markers={} occupied_pixels={occupied}", ids.len());
         Ok(ids.len())
     }
 }

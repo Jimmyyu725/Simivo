@@ -135,7 +135,7 @@ mod tests {
                 }
                 assert_eq!(roster.apply(tick, &damage), (2 * losses, [losses; 2]));
                 alive = alive + returns - losses;
-                for team in roster.units.chunks_exact(SIDE) {
+                for team in roster.units.as_chunks::<SIDE>().0 {
                     assert_eq!(team.iter().filter(|u| u.alive()).count(), alive);
                 }
             }

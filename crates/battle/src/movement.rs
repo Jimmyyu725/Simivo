@@ -22,18 +22,10 @@ fn index(p: Pos, bias: i32) -> usize {
 
 impl Movement {
     pub fn new() -> Self {
-        Self {
-            grid: vec![Bucket::default(); STRIDE * STRIDE],
-        }
+        Self { grid: vec![Bucket::default(); STRIDE * STRIDE] }
     }
 
-    pub fn step(
-        &mut self,
-        units: &mut [Unit],
-        paths: &Paths,
-        scene: Scene,
-        tick: u64,
-    ) -> (usize, usize, usize) {
+    pub fn step(&mut self, units: &mut [Unit], paths: &Paths, scene: Scene, tick: u64) -> (usize, usize, usize) {
         // Snapshot positions, not references into the array we are about to update.
         // Deterministic reservoir sampling rotates representatives in crowded cells.
         self.grid.fill(Bucket::default());
@@ -44,11 +36,7 @@ impl Movement {
             }
             let bucket = &mut self.grid[index(unit.pos, CELL)];
             bucket.seen += 1;
-            let slot = if bucket.seen <= CAP {
-                bucket.seen - 1
-            } else {
-                mix(salt ^ id as u32) as usize % bucket.seen
-            };
+            let slot = if bucket.seen <= CAP { bucket.seen - 1 } else { mix(salt ^ id as u32) as usize % bucket.seen };
             if slot < CAP {
                 bucket.samples[slot] = (id, unit.pos);
             }
@@ -64,10 +52,7 @@ impl Movement {
             let goal = formation(scene, unit, id % side);
             let guide = paths.guide(unit);
             let (push, count) = self.separation(id, p);
-            let desired = Pos::new(
-                steer(p.x, goal.x, guide.x, push.x),
-                steer(p.y, goal.y, guide.y, push.y),
-            );
+            let desired = Pos::new(steer(p.x, goal.x, guide.x, push.x), steer(p.y, goal.y, guide.y, push.y));
             unit.pos = slide(paths, p, desired);
             if unit.pos != desired || (unit.pos == p && goal != p) {
                 // Follow the wall in the flow direction, not back toward the blocked slot.
@@ -103,10 +88,7 @@ impl Movement {
                         // Opposite impulses even when the pair has no geometric normal.
                         let sign = if id < other { -1 } else { 1 };
                         let bits = mix((id ^ other) as u32);
-                        Pos::new(
-                            if bits & 1 == 0 { sign } else { -sign },
-                            if bits & 2 == 0 { sign } else { -sign },
-                        )
+                        Pos::new(if bits & 1 == 0 { sign } else { -sign }, if bits & 2 == 0 { sign } else { -sign })
                     } else {
                         Pos::new((p.x - q.x).signum(), (p.y - q.y).signum())
                     };
@@ -126,19 +108,12 @@ fn formation(scene: Scene, unit: &Unit, local: usize) -> Pos {
     };
     let file = (slot * 73 + rows / 2) % rows;
     let depth = 22 + 2 * (slot % 16) as i32;
-    Pos::new(
-        hub.x + if unit.team == 0 { -depth } else { depth },
-        hub.y + 4 * (file as i32 - (rows / 2) as i32),
-    )
+    Pos::new(hub.x + if unit.team == 0 { -depth } else { depth }, hub.y + 4 * (file as i32 - (rows / 2) as i32))
 }
 
 fn steer(p: i32, goal: i32, guide: i32, push: i32) -> i32 {
     let delta = goal - p;
-    let advance = if delta.abs() > 2 {
-        2 * delta.signum() + (guide - p).signum()
-    } else {
-        delta
-    };
+    let advance = if delta.abs() > 2 { 2 * delta.signum() + (guide - p).signum() } else { delta };
     p + (advance + push).clamp(-3, 3)
 }
 

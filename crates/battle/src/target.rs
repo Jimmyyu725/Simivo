@@ -34,10 +34,7 @@ impl Bucket {
         if p.d2(units[id].pos) <= RANGE2 {
             return Some(id);
         }
-        self.ids[..self.distinct]
-            .iter()
-            .copied()
-            .find(|&i| p.d2(units[i].pos) <= RANGE2)
+        self.ids[..self.distinct].iter().copied().find(|&i| p.d2(units[i].pos) <= RANGE2)
     }
 }
 
@@ -49,10 +46,7 @@ pub struct Targeting {
 
 impl Targeting {
     pub fn new() -> Self {
-        Self {
-            rows: [[0; WIDTH]; 2],
-            buckets: (0..2 * WIDTH * WIDTH).map(|_| Bucket::default()).collect(),
-        }
+        Self { rows: [[0; WIDTH]; 2], buckets: (0..2 * WIDTH * WIDTH).map(|_| Bucket::default()).collect() }
     }
 
     fn index(&mut self, units: &[Unit], fog: &Fog) {
@@ -81,10 +75,8 @@ impl Targeting {
     fn acquire(&self, units: &[Unit], team: usize, p: Pos, salt: usize) -> Option<usize> {
         let cx = p.x as usize / CELL;
         let cy = p.y as usize / CELL;
-        let columns = (u128::MAX << cx.saturating_sub(REACH))
-            & (u128::MAX >> (WIDTH - 1 - cx).saturating_sub(REACH));
-        let rows = std::iter::once(cy)
-            .chain((1..=REACH).flat_map(|dy| [cy.wrapping_sub(dy), cy + dy]));
+        let columns = (u128::MAX << cx.saturating_sub(REACH)) & (u128::MAX >> (WIDTH - 1 - cx).saturating_sub(REACH));
+        let rows = std::iter::once(cy).chain((1..=REACH).flat_map(|dy| [cy.wrapping_sub(dy), cy + dy]));
         for y in rows.filter(|&y| y < WIDTH) {
             let mut bits = self.rows[team][y] & columns;
             while bits != 0 {
@@ -99,10 +91,7 @@ impl Targeting {
                 bits &= !(1_u128 << x);
                 let left = (x * CELL) as i32;
                 let top = (y * CELL) as i32;
-                let nearest = Pos::new(
-                    p.x.clamp(left, left + CELL as i32 - 1),
-                    p.y.clamp(top, top + CELL as i32 - 1),
-                );
+                let nearest = Pos::new(p.x.clamp(left, left + CELL as i32 - 1), p.y.clamp(top, top + CELL as i32 - 1));
                 if p.d2(nearest) <= RANGE2 {
                     let bucket = &self.buckets[(team * WIDTH + y) * WIDTH + x];
                     if let Some(id) = bucket.pick(units, p, salt) {
@@ -114,12 +103,7 @@ impl Targeting {
         None
     }
 
-    pub fn step(
-        &mut self,
-        units: &mut [Unit],
-        fog: &Fog,
-        tick: u64,
-    ) -> (usize, usize, [usize; 2]) {
+    pub fn step(&mut self, units: &mut [Unit], fog: &Fog, tick: u64) -> (usize, usize, [usize; 2]) {
         self.index(units, fog);
         let mut evaluated = 0;
         let mut aims = 0;
@@ -136,15 +120,10 @@ impl Targeting {
                 .target
                 .filter(|&i| {
                     units.get(i).is_some_and(|v| {
-                        v.alive()
-                            && v.team != u.team
-                            && u.pos.d2(v.pos) <= RANGE2
-                            && fog.visible(u.team, v.pos)
+                        v.alive() && v.team != u.team && u.pos.d2(v.pos) <= RANGE2 && fog.visible(u.team, v.pos)
                     })
                 })
-                .or_else(|| {
-                    self.acquire(units, team, u.pos, mix(id as u32 ^ tick as u32) as usize)
-                });
+                .or_else(|| self.acquire(units, team, u.pos, mix(id as u32 ^ tick as u32) as usize));
             let goal = if let Some(i) = target {
                 engaged[team] += 1;
                 units[i].pos
@@ -167,13 +146,7 @@ mod tests {
 
     fn unit(team: u8, x: i32, y: i32) -> Unit {
         let pos = Pos::new(x, y);
-        Unit {
-            team,
-            pos,
-            aim: pos,
-            hp: 100,
-            ..Unit::default()
-        }
+        Unit { team, pos, aim: pos, hp: 100, ..Unit::default() }
     }
 
     #[test]

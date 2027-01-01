@@ -134,7 +134,9 @@ fn main() {
     );
     println!(
         "drain_calls={drain_calls} drained={debt} final_backlog={} released={} executed={}",
-        metrics.released - metrics.executed, metrics.released, metrics.executed
+        metrics.released - metrics.executed,
+        metrics.released,
+        metrics.executed
     );
     println!("counts_equal=true results_equal=true checksum={checksum:016x}");
 }

@@ -195,9 +195,7 @@ impl World {
 }
 
 fn sort_axis(ids: &mut [u32], units: &[Unit], axis: usize) {
-    ids.sort_unstable_by(|&a, &b| {
-        units[a as usize].pos[axis].total_cmp(&units[b as usize].pos[axis]).then(a.cmp(&b))
-    });
+    ids.sort_unstable_by(|&a, &b| units[a as usize].pos[axis].total_cmp(&units[b as usize].pos[axis]).then(a.cmp(&b)));
 }
 
 fn approach(value: &mut f32, goal: f32, speed: f32) -> bool {

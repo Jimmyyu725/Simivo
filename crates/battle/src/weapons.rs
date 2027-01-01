@@ -23,12 +23,7 @@ impl Weapons {
         Self::default()
     }
 
-    pub fn step(
-        &mut self,
-        units: &mut [Unit],
-        tick: u64,
-        damage: &mut [i32],
-    ) -> (usize, usize, usize, usize) {
+    pub fn step(&mut self, units: &mut [Unit], tick: u64, damage: &mut [i32]) -> (usize, usize, usize, usize) {
         debug_assert_eq!(damage.len(), units.len());
         let flights = self.projectiles.len();
         let mut hits = 0;
@@ -116,18 +111,8 @@ mod tests {
     use super::*;
 
     fn duel(distance: i32) -> [Unit; 2] {
-        let target = Unit {
-            pos: Pos::new(distance, 0),
-            team: 1,
-            hp: 100,
-            ..Unit::default()
-        };
-        let shooter = Unit {
-            aim: target.pos,
-            target: Some(1),
-            hp: 100,
-            ..Unit::default()
-        };
+        let target = Unit { pos: Pos::new(distance, 0), team: 1, hp: 100, ..Unit::default() };
+        let shooter = Unit { aim: target.pos, target: Some(1), hp: 100, ..Unit::default() };
         [shooter, target]
     }
 
@@ -182,12 +167,7 @@ mod tests {
 
     #[test]
     fn dead_replaced_friendly_and_expired_targets_take_no_damage() {
-        for (hp, gen_id, team, tick) in [
-            (0, 0, 1, 2),
-            (100, 1, 1, 2),
-            (100, 0, 0, 2),
-            (100, 0, 1, MAX_FLIGHT + 2),
-        ] {
+        for (hp, gen_id, team, tick) in [(0, 0, 1, 2), (100, 1, 1, 2), (100, 0, 0, 2), (100, 0, 1, MAX_FLIGHT + 2)] {
             let mut weapons = Weapons::new();
             let mut units = duel(1);
             let mut damage = [0; 2];
