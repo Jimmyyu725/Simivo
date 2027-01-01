@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor/bevy"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,16 +21,16 @@ rayon = "1"
 serde = { version = "1", features = ["derive"] }
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
 
-# One public Bevy revision for every component, independent of a local checkout.
-bevy_app = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_asset = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_camera = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_ecs = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_light = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_math = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_mesh = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_render = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
-bevy_transform = { git = "https://github.com/Jimmyyu725/bevy.git", rev = "cc5d64a2ce2523dcaceb3f7eccd975fe716bc254" }
+# Embedded, with separate workspace lint policy and a single ECS type identity.
+bevy_app = { path = "vendor/bevy/crates/bevy_app" }
+bevy_asset = { path = "vendor/bevy/crates/bevy_asset" }
+bevy_camera = { path = "vendor/bevy/crates/bevy_camera" }
+bevy_ecs = { path = "vendor/bevy/crates/bevy_ecs" }
+bevy_light = { path = "vendor/bevy/crates/bevy_light" }
+bevy_math = { path = "vendor/bevy/crates/bevy_math" }
+bevy_mesh = { path = "vendor/bevy/crates/bevy_mesh" }
+bevy_render = { path = "vendor/bevy/crates/bevy_render" }
+bevy_transform = { path = "vendor/bevy/crates/bevy_transform" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -59,3 +60,7 @@ simivo-gpu = { path = "crates/gpu", optional = true }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "embedded"
+required-features = ["bevy"]

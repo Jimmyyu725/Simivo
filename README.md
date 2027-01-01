@@ -6,7 +6,7 @@ Simivo 提供可独立使用的计算模块，也可以作为 Bevy 插件接入�
 
 ## 跑一次行星飞掠
 
-准备 Rust 1.101.0 或更新版本，以及 [Bevy 的平台依赖](https://bevy.org/learn/quick-start/getting-started/setup/)。首次构建需要联网下载依赖。
+Bevy 引擎源码已经随仓库提供，不需要额外克隆 Bevy 或初始化子模块。准备 Rust 1.101.0 或更新版本，以及 [Bevy 的平台依赖](https://bevy.org/learn/quick-start/getting-started/setup/)。首次构建需要联网下载依赖。
 
 ```sh
 git clone https://github.com/Jimmyyu725/Simivo.git
@@ -45,7 +45,9 @@ assert!((eccentric_anomaly(mean, 0.0) - mean).abs() < 1e-12);
 
 ## 接入 Bevy
 
-Simivo 0.1 使用 wgpu 31 和固定的 [Bevy 0.20 开发版提交](https://github.com/Jimmyyu725/bevy/commit/cc5d64a2ce2523dcaceb3f7eccd975fe716bc254)。宿主若直接依赖 Bevy，请使用[工作区清单](Cargo.toml)中的相同 Git 地址和 `rev`，避免在同一个应用里混用不同来源的 ECS 类型。此项目独立维护，不是 Bevy 官方发行版。
+Simivo 0.1 内置 Bevy 0.20.0-dev 和网格切线模块，图形接口使用 wgpu 31。默认只构建启用的组件。要试用 ECS 驱动的四分之一周期轨道更新，可以运行 `cargo run --locked --example embedded`；[该示例](examples/embedded.rs)只从 `simivo` 导入类型。
+
+**迁移旧项目**：如果宿主另外依赖 Bevy，请将其来源也切换到同一份 Simivo 仓库，不再指向旧 Bevy Fork。具体配置、上游版本和许可见 [内置 Bevy 说明](BEVY.md)。
 
 1. 在任务池、资产和网格插件之后添加 `PlanetLodPlugin`，传入 `Globe`、实现 `Relief` 的地表和工作线程池。见[最小配置](crates/bevy/examples/support/mod.rs)。
 2. 在 `PlanetStreaming` 前更新 `PlanetView`。位置以米计，星球北极指向 +Z，Bevy 相机朝局部 −Z。用 `PlanetView::from_view` 传入相机、局部原点和预测位移。
@@ -72,4 +74,4 @@ cargo test --locked -p simivo-bevy --features render --test device --test graph 
 
 Simivo 源自已开源的 [Farlamp Engine](https://github.com/Jimmyyu725/bevy/tree/32fe022b3ab28bb0a70c87ae51c6d1cd21e7d001/farlamp)，现为独立 Rust 工作区。只发布引擎、示例和测试，不包含游戏及其资源。
 
-引擎代码按 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 双重许可发布，使用者可任选其一。第三方依赖遵循各自的许可。各包均设置 `publish = false`，当前通过 Git 分发。
+引擎代码按 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 双重许可发布，使用者可任选其一。[内置引擎和第三方组件](BEVY.md#许可和署名)遵循各自的许可。Simivo 自有包均设置 `publish = false`，当前通过 Git 分发。

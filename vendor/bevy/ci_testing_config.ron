@@ -1,0 +1,2 @@
+// Empty default for Bevy's opt-in WebAssembly CI testing plugin.
+(events: [])

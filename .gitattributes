@@ -1,0 +1,2 @@
+# Preserve upstream line endings and classify the embedded sources as third-party.
+vendor/bevy/** -text linguist-vendored

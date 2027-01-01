@@ -17,11 +17,15 @@ pub mod gpu;
 #[cfg(feature = "render")]
 pub mod graph;
 
-pub use {bevy_app as app, bevy_ecs as ecs};
-
-pub use bevy_camera as camera;
 pub use rayon::ThreadPool;
 pub use simivo_planet::{Relief, Skin, Stone, cube::Node, tree::Globe};
+
+// Re-export the exact crates used by the plugin so hosts can share all the
+// runtime types without separately selecting an engine revision.
+pub use {
+    bevy_app as app, bevy_asset as asset, bevy_camera as camera, bevy_ecs as ecs, bevy_math as math, bevy_mesh as mesh,
+    bevy_transform as transform,
+};
 #[cfg(feature = "render")]
 pub use {bevy_light as light, bevy_render as render};
 
