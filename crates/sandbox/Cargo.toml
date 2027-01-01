@@ -1,0 +1,17 @@
+[package]
+name = "simivo-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Interactive fixed-step Simivo simulation playground"
+
+[dependencies]
+simivo = { path = "../..", default-features = false }
+minifb = { version = "0.28", default-features = false, features = ["x11"] }
+font8x8 = "0.3"
+
+[lints]
+workspace = true
