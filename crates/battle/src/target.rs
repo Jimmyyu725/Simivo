@@ -103,6 +103,7 @@ impl Targeting {
         None
     }
 
+    #[cfg(test)]
     pub fn step(&mut self, units: &mut [Unit], fog: &Fog, tick: u64) -> (usize, usize, [usize; 2]) {
         self.step_with_orders(units, fog, tick, &[])
     }
@@ -211,11 +212,13 @@ mod tests {
         let mut fog = Fog::new();
         fog.update(&units, 1);
         let mut targeting = Targeting::new();
-        let orders = [Some(Order::Attack { actor_gen: 0, target: 2, target_gen: 0 }), None, None, None];
+        let orders =
+            [Some(Order::Attack { actor_gen: 0, target: 2, target_gen: 0, last_seen: units[2].pos }), None, None, None];
         assert_eq!(targeting.step_with_orders(&mut units, &fog, 1, &orders), (4, 4, [1, 2]));
         assert_eq!(units[0].target, Some(2));
 
-        let far = [Some(Order::Attack { actor_gen: 0, target: 3, target_gen: 0 }), None, None, None];
+        let far =
+            [Some(Order::Attack { actor_gen: 0, target: 3, target_gen: 0, last_seen: units[3].pos }), None, None, None];
         assert_eq!(targeting.step_with_orders(&mut units, &fog, 2, &far), (4, 4, [0, 2]));
         assert_eq!(units[0].target, None);
     }

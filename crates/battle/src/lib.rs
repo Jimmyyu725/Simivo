@@ -58,7 +58,7 @@ impl Unit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Order {
     Move { actor_gen: u32, goal: Pos },
-    Attack { actor_gen: u32, target: usize, target_gen: u32 },
+    Attack { actor_gen: u32, target: usize, target_gen: u32, last_seen: Pos },
 }
 
 pub fn center(scene: Scene, sector: u8) -> Pos {
@@ -208,12 +208,17 @@ impl Battle {
         let (Some(unit), Some(enemy)) = (self.roster.units.get(id), self.roster.units.get(target)) else {
             return;
         };
-        if id == target || !unit.alive() || !enemy.alive() || unit.team == enemy.team {
+        if id == target
+            || !unit.alive()
+            || !enemy.alive()
+            || unit.team == enemy.team
+            || !self.visible(unit.team, enemy.pos)
+        {
             return;
         }
         let actor_gen = unit.gen_id;
         let target_gen = enemy.gen_id;
-        self.set_order(id, Order::Attack { actor_gen, target, target_gen });
+        self.set_order(id, Order::Attack { actor_gen, target, target_gen, last_seen: enemy.pos });
     }
 
     fn set_order(&mut self, id: usize, order: Order) {
@@ -234,12 +239,21 @@ impl Battle {
             let keep = match *slot {
                 None => continue,
                 Some(Order::Move { actor_gen, .. }) => units[id].alive() && units[id].gen_id == actor_gen,
-                Some(Order::Attack { actor_gen, target, target_gen }) => {
+                Some(Order::Attack { actor_gen, target, target_gen, last_seen }) => {
                     units[id].alive()
                         && units[id].gen_id == actor_gen
-                        && units
-                            .get(target)
-                            .is_some_and(|v| v.alive() && v.gen_id == target_gen && v.team != units[id].team)
+                        && units.get(target).is_some_and(|v| {
+                            if !v.alive() || v.gen_id != target_gen || v.team == units[id].team {
+                                return false;
+                            }
+                            // Do not steer using live coordinates after losing sight.
+                            *slot = Some(if self.fog.visible(units[id].team, v.pos) {
+                                Order::Attack { actor_gen, target, target_gen, last_seen: v.pos }
+                            } else {
+                                Order::Move { actor_gen, goal: last_seen }
+                            });
+                            true
+                        })
                 }
             };
             if !keep {
@@ -258,10 +272,11 @@ impl Battle {
                     hash = word(hash, u64::from(actor_gen));
                     hash = word(hash, pair(goal));
                 }
-                Some(Order::Attack { actor_gen, target, target_gen }) => {
+                Some(Order::Attack { actor_gen, target, target_gen, last_seen }) => {
                     hash = word(hash, (id as u64) << 1);
                     hash = word(hash, u64::from(actor_gen) << 32 | u64::from(target_gen));
                     hash = word(hash, target as u64);
+                    hash = word(hash, pair(last_seen));
                 }
             }
         }
@@ -461,12 +476,22 @@ mod tests {
         assert_eq!(b.units()[1].pos, Pos::new(1800, 1024));
         assert!(b.units()[0].pos.d2(b.units()[1].pos) > RANGE * RANGE);
 
+        // Replacing an order with a hidden target must do nothing.
+        let previous = b.orders[0];
+        b.order_attack(0, 1);
+        assert_eq!(b.orders[0], previous);
+        b.order_move(0, Pos::new(1640, 1024));
+        for t in 321..=805 {
+            b.step(tick(t));
+        }
+        assert!(b.visible(0, b.units()[1].pos));
+        assert!(b.units()[0].pos.d2(b.units()[1].pos) > RANGE * RANGE);
         let hp_before = b.units()[1].hp;
         let gen_before = b.units()[1].gen_id;
         b.order_attack(0, 1);
         let mut locked = false;
         let mut damaged = false;
-        for t in 321..=950 {
+        for t in 806..=950 {
             b.step(tick(t));
             if b.units()[0].target == Some(1) {
                 locked = true;
@@ -478,6 +503,21 @@ mod tests {
         }
         assert!(locked);
         assert!(damaged);
+    }
+
+    #[test]
+    fn lost_sight_continues_to_the_last_observed_position() {
+        let mut b = Battle::new(Scene::Dense, 1);
+        let last = Pos::new(1060, 1024);
+        b.roster.units[0].pos = Pos::new(970, 1024);
+        b.roster.units[1].pos = last;
+        b.fog.update(&b.roster.units, 0);
+        b.order_attack(0, 1);
+        assert!(matches!(b.orders[0], Some(Order::Attack { .. })));
+        b.roster.units[1].pos = Pos::new(1900, 1800);
+        b.fog.update(&b.roster.units, 1);
+        b.prune_orders();
+        assert_eq!(b.orders[0], Some(Order::Move { actor_gen: 0, goal: last }));
     }
 
     #[test]

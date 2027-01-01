@@ -26,6 +26,7 @@ impl Movement {
         Self { grid: vec![Bucket::default(); STRIDE * STRIDE] }
     }
 
+    #[cfg(test)]
     pub fn step(&mut self, units: &mut [Unit], paths: &Paths, scene: Scene, tick: u64) -> (usize, usize, usize) {
         self.step_with_orders(units, paths, scene, tick, &[])
     }
@@ -56,21 +57,21 @@ impl Movement {
 
         let side = units.len().div_ceil(2);
         let (mut formed, mut evaluated, mut moved) = (0, 0, 0);
-        for id in 0..units.len() {
-            if !units[id].alive() {
+        for (id, unit) in units.iter_mut().enumerate() {
+            if !unit.alive() {
                 continue;
             }
-            let p = units[id].pos;
+            let p = unit.pos;
             let (push, count) = self.separation(id, p);
             let next = match orders.get(id).copied().flatten() {
                 Some(Order::Move { goal, .. }) => step_ordered(paths, p, goal, push),
-                Some(Order::Attack { target, .. }) => {
-                    let goal = units.get(target).filter(|v| v.alive()).map_or(p, |v| chase_goal(p, v.pos));
+                Some(Order::Attack { last_seen, .. }) => {
+                    let goal = chase_goal(p, last_seen);
                     step_ordered(paths, p, goal, push)
                 }
                 None => {
-                    let goal = formation(scene, &units[id], id % side);
-                    let guide = paths.guide(&units[id]);
+                    let goal = formation(scene, unit, id % side);
+                    let guide = paths.guide(unit);
                     let desired = Pos::new(steer(p.x, goal.x, guide.x, push.x), steer(p.y, goal.y, guide.y, push.y));
                     let mut q = slide(paths, p, desired);
                     if q != desired || (q == p && goal != p) {
@@ -83,7 +84,7 @@ impl Movement {
                     q
                 }
             };
-            units[id].pos = next;
+            unit.pos = next;
             formed += 1;
             evaluated += count;
             moved += usize::from(next != p);
