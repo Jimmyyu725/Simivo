@@ -1,4 +1,4 @@
-//! Demonstration recorder and strict headless replay driver.
+//! Record V2 demos and verify V1 or V2 recordings without overriding their rules.
 use simivo_scenes::{
     Command, Formation, Scenario,
     replay::{MAX_BYTES, Recorder, replay},
@@ -87,7 +87,9 @@ fn save(path: &Path, data: &[u8]) -> std::io::Result<()> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 3 {
-        return Err("simivo-replay record|record-mixed|replay NAME.rec NEW.csv".into());
+        return Err("simivo-replay record|record-mixed NEW.rec NEW.csv (v2)\n\
+                    simivo-replay replay NAME.rec NEW.csv (v1 or v2)"
+            .into());
     }
     let mode = args[0].to_str().ok_or("invalid mode")?;
     let path = Path::new(&args[1]);
@@ -96,20 +98,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if path == out || out.try_exists()? {
         return Err("trace path must be new".into());
     }
-    let csv = match mode {
+    let (tape, csv) = match mode {
         "record" | "record-mixed" => {
-            let (data, csv) = demo(mode == "record-mixed")?;
-            save(path, &data)?;
-            csv
+            let (tape, csv) = demo(mode == "record-mixed")?;
+            save(path, &tape)?;
+            (tape, csv)
         }
         "replay" => {
             let mut tape = Vec::new();
             File::open(path)?.take((MAX_BYTES + 1) as u64).read_to_end(&mut tape)?;
-            replay(&tape)?
+            let csv = replay(&tape)?;
+            (tape, csv)
         }
         _ => return Err("unknown mode".into()),
     };
+    let header = tape.split(|&b| b == b'\n').next().unwrap_or_default();
+    let format = std::str::from_utf8(header)?;
     save(out, csv.as_bytes())?;
+    eprintln!("format={format}");
     println!("verified steps={}", csv.lines().count() - 1);
     Ok(())
 }

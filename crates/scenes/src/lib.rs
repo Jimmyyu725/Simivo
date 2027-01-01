@@ -25,6 +25,7 @@ enum Engine {
 /// Snapshot storage is reused, and cannot be borrowed across a mutation.
 pub struct Simulation {
     scenario: Scenario,
+    legacy: bool,
     engine: Engine,
     actors: Vec<Actor>,
     motion: Vec<Motion>,
@@ -40,6 +41,15 @@ pub struct Simulation {
 
 impl Simulation {
     pub fn new(scenario: Scenario) -> Result<Self, String> {
+        Self::with_rules(scenario, false)
+    }
+
+    /// Use the historical simulation only when validating an unmodified v1 recording.
+    pub(crate) fn new_legacy(scenario: Scenario) -> Result<Self, String> {
+        Self::with_rules(scenario, true)
+    }
+
+    fn with_rules(scenario: Scenario, legacy: bool) -> Result<Self, String> {
         let (engine, count) = match scenario {
             Scenario::City { entities, vehicles }
                 if (4096..=1_000_000).contains(&entities)
@@ -51,7 +61,8 @@ impl Simulation {
             }
             Scenario::Battle { side, dense } if (16..=25_000).contains(&side) => {
                 let scene = if dense { Scene::Dense } else { Scene::Dispersed };
-                (Engine::Battle(Box::new(Battle::new(scene, side))), side * 2)
+                let battle = if legacy { Battle::new_legacy(scene, side) } else { Battle::new(scene, side) };
+                (Engine::Battle(Box::new(battle)), side * 2)
             }
             Scenario::Sandbox { units } if (1..=1_000_000).contains(&units) => {
                 (Engine::Sandbox(World::new(units)), units)
@@ -62,6 +73,7 @@ impl Simulation {
             (0..count).map(|id| Actor { id: id as u32, hp: 100, visible: true, ..Default::default() }).collect();
         let mut sim = Self {
             scenario,
+            legacy,
             engine,
             actors,
             motion: vec![Motion::default(); count],
@@ -82,7 +94,7 @@ impl Simulation {
     /// Construct the replacement first. A rejected configuration leaves the live world intact.
     pub fn reset(&mut self, scenario: Scenario) -> Result<(), String> {
         let generation = self.metrics.generation.checked_add(1).ok_or("world generation exhausted")?;
-        let mut next = Self::new(scenario)?;
+        let mut next = Self::with_rules(scenario, self.legacy)?;
         next.metrics.generation = generation;
         *self = next;
         Ok(())

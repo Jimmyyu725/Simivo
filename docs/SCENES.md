@@ -126,7 +126,16 @@ Input IDs, order and effects are preserved. Times and PIDs are outside the
 deterministic CSV. The library's `replay::Recorder` also accepts arbitrary live
 input rather than the demonstration's script.
 
-Version 1 uses a header, one JSON payload and a terminating checksum line.
+New recordings use `SIMIVO-REPLAY/2` with the rules ID
+`simivo-r5-regroup`. The per-frame check covers the header, rules ID and
+CSV row separated by LF. The reader also accepts unmodified
+`SIMIVO-REPLAY/1` recordings without a rules field and executes their
+original battle behavior, including after scene switches. It never replaces
+a stored result with a new one. For compatibility tests pass
+`--legacy-root PATH` to the checker, with separate `sandbox/` and `mixed/`
+directories containing old recordings and reference CSVs.
+
+Each file uses a header, one JSON payload and a terminating checksum line.
 It rejects truncated, trailing and unknown data, stale generations, clock or
 length mismatches and divergent per-step results. The checksum is a corruption
 check, not a signature or a guarantee of origin. Replays are intended for
