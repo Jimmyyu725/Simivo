@@ -71,8 +71,18 @@ impl Simulation {
         if steps > MAX_BATCH_STEPS || self.metrics.tick.checked_add(u64::from(steps)).is_none() {
             return Err("invalid fixed-step batch".into());
         }
+        // City and Sandbox have no transient hits, visibility or slot recycling.
+        // Evolve every tick, but materialize only the final adjacent pair.
+        // The final refresh must still compare against t-1, not the last request.
+        let skip_exports = match self.scenario {
+            Scenario::Battle { .. } => 0,
+            _ => steps.saturating_sub(2),
+        };
+        for _ in 0..skip_exports {
+            self.update();
+        }
         let mut events = Vec::new();
-        for _ in 0..steps {
+        for _ in skip_exports..steps {
             self.step();
             let m = self.metrics;
             events.extend(self.impacts.iter().enumerate().map(|(ordinal, effect)| {
