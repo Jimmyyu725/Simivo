@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! One camera-relative planet, in two forms.
+//! Batched ECS updates and a camera-relative planet, in two forms.
 //!
 //! [`PlanetRuntime`] runs it alone, without a window and without any Bevy code in the host. An application with its own
 //! Bevy app adds [`PlanetLodPlugin`] instead, and a material to newly spawned [`PlanetTile`] entities.
@@ -15,6 +15,7 @@ use simivo_planet::tree::{Eye, Tree};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+pub mod batch;
 #[cfg(feature = "render")]
 pub mod gpu;
 #[cfg(feature = "render")]

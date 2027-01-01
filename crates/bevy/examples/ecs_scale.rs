@@ -2,8 +2,10 @@
 //! Arguments: mode, entities, measured ticks. The warm-up also advances the simulation.
 
 use bevy_ecs::prelude::{Component, World};
+use simivo_bevy::batch::BatchUpdate;
 use simivo_core::{Schedule, Tick};
 use std::time::{Duration, Instant};
+use std::{num::NonZeroUsize, sync::Arc};
 
 const WARMUP: u32 = 8;
 const SEED: u32 = 0x051a_17e5;
@@ -15,6 +17,26 @@ struct Position([u32; 2]);
 struct Motion {
     id: u32,
     delta: [u32; 2],
+}
+
+// The generator guarantees byte-sized velocities. Measuring this layout
+// separately keeps payload savings distinct from scheduler speedups.
+#[derive(Component, Clone, Copy)]
+struct CompactMotion {
+    id: u32,
+    delta: [u8; 2],
+}
+
+impl From<Motion> for CompactMotion {
+    fn from(m: Motion) -> Self {
+        Self { id: m.id, delta: m.delta.map(|d| u8::try_from(d).unwrap()) }
+    }
+}
+
+impl From<CompactMotion> for Motion {
+    fn from(m: CompactMotion) -> Self {
+        Self { id: m.id, delta: m.delta.map(u32::from) }
+    }
 }
 
 fn spawn(id: u32) -> (Position, Motion) {
@@ -65,29 +87,53 @@ fn measure<S>(sim: &mut Schedule<S>, state: &mut S, ticks: u32) -> (u128, u128, 
 
 fn run(mode: &str, count: u32, ticks: u32) -> u64 {
     assert!((1..=2_000_000).contains(&count) && (1..=10_000).contains(&ticks));
+    if mode == "compact" {
+        simulate::<CompactMotion>(mode, count, ticks)
+    } else {
+        simulate::<Motion>(mode, count, ticks)
+    }
+}
+
+fn simulate<M: Component + Copy + From<Motion> + Into<Motion>>(mode: &str, count: u32, ticks: u32) -> u64 {
     let start = Instant::now();
     let mut world = World::new();
-    assert_eq!(world.spawn_batch((0..count).map(spawn)).count(), count as usize);
+    let entities = (0..count).map(spawn).map(|(p, m)| (p, M::from(m)));
+    assert_eq!(world.spawn_batch(entities).count(), count as usize);
+    let payload_bytes = (size_of::<Position>() + size_of::<M>()) * count as usize;
+    let chunk = NonZeroUsize::new(16_384).unwrap();
+    let use_pool = matches!(mode, "parallel" | "compact") && count as usize / chunk >= 2;
+    let workers = if use_pool { 4 } else { 1 };
     let mut sim = Schedule::<World>::new(Duration::from_millis(20), 4).unwrap();
     sim.add_module(|world: &mut World, _: Tick| world.clear_trackers());
-    let mut query = world.query::<(&mut Position, &Motion)>();
     match mode {
         "serial" => {
+            let mut query = world.query::<(&mut Position, &M)>();
             sim.add_module(move |world: &mut World, tick: Tick| {
                 for (mut p, m) in query.iter_mut(world) {
-                    step(&mut p, m, tick);
+                    step(&mut p, &(*m).into(), tick);
                 }
+            });
+        }
+        "dense" | "parallel" | "compact" => {
+            let mut batch = BatchUpdate::<Position, M>::new(&mut world);
+            if use_pool {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
+                batch = batch.with_pool(Arc::new(pool), chunk);
+            }
+            sim.add_module(move |world: &mut World, tick: Tick| {
+                let stats = batch.for_each(world, |p, m| step(p, &(*m).into(), tick));
+                assert_eq!(if use_pool { stats.parallel } else { stats.serial }, count as usize);
             });
         }
         _ => panic!("unknown mode: {mode}"),
     }
     let setup_ns = start.elapsed().as_nanos();
     let (elapsed_ns, p50_ns, p95_ns) = measure(&mut sim, &mut world, ticks);
-    let mut audit = world.query::<(&Position, &Motion)>();
-    let rows = audit.iter(&world).map(|(p, m)| (*p, *m));
+    let mut audit = world.query::<(&Position, &M)>();
+    let rows = audit.iter(&world).map(|(p, m)| (*p, (*m).into()));
     let checksum = verify(rows, count, ticks + WARMUP);
     println!(
-        "mode={mode} entities={count} seed={SEED} warmup={WARMUP} ticks={ticks} setup_ns={setup_ns} elapsed_ns={elapsed_ns} p50_ns={p50_ns} p95_ns={p95_ns} checksum={checksum:016x}"
+        "mode={mode} entities={count} workers={workers} payload_bytes={payload_bytes} seed={SEED} warmup={WARMUP} ticks={ticks} setup_ns={setup_ns} elapsed_ns={elapsed_ns} p50_ns={p50_ns} p95_ns={p95_ns} checksum={checksum:016x}"
     );
     checksum
 }
@@ -104,4 +150,12 @@ fn main() {
 #[test]
 fn serial_matches_closed_form() {
     run("serial", 1003, 23);
+}
+
+#[test]
+fn all_paths_preserve_the_same_trajectory() {
+    let expected = run("serial", 65_539, 11);
+    for path in ["dense", "parallel", "compact"] {
+        assert_eq!(run(path, 65_539, 11), expected);
+    }
 }
