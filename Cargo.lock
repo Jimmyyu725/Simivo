@@ -2526,6 +2526,7 @@ dependencies = [
  "bevy_transform",
  "rayon",
  "simivo-camera",
+ "simivo-core",
  "simivo-gpu",
  "simivo-orbit",
  "simivo-planet",

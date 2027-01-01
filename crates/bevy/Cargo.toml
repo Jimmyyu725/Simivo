@@ -28,6 +28,7 @@ simivo-planet = { path = "../planet" }
 rayon.workspace = true
 
 [dev-dependencies]
+simivo-core = { path = "../core" }
 simivo-orbit = { path = "../orbit" }
 
 [lints]
