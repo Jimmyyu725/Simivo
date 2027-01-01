@@ -1,7 +1,9 @@
 //! Window-free fixed-step access to the existing City, Battle and Sandbox worlds.
 //! An application owns wall time: pause by not calling [`Simulation::step`].
 pub mod replay;
+mod snapshot;
 mod types;
+pub use snapshot::*;
 pub use types::*;
 
 use simivo_battle::{Battle, Pos, Scene};
@@ -24,6 +26,7 @@ pub struct Simulation {
     scenario: Scenario,
     engine: Engine,
     actors: Vec<Actor>,
+    motion: Vec<Motion>,
     selected: Vec<usize>,
     formation: Formation,
     fog: Vec<u8>,
@@ -59,6 +62,7 @@ impl Simulation {
             scenario,
             engine,
             actors,
+            motion: vec![Motion::default(); count],
             selected: Vec::new(),
             formation: Formation::Box,
             fog: Vec::new(),
@@ -129,8 +133,13 @@ impl Simulation {
                 m.queued = sample.traffic.queued;
                 m.moving = sample.traffic.moving;
                 m.arrived = sample.traffic.arrived;
-                for (a, p) in self.actors.iter_mut().zip(c.points()) {
-                    a.pos = [p.x as f32, p.y as f32];
+                for ((a, history), p) in self.actors.iter_mut().zip(&mut self.motion).zip(c.points()) {
+                    let next = [p.x as f32, p.y as f32];
+                    // A car moves one 32-unit road edge. Pedestrians approach
+                    // their destination by at most 64 on each axis.
+                    let limit = if (a.id as usize) < vehicles { 32.0 } else { 64.0 };
+                    *history = Motion::between(a.pos, next, m.tick != 0, limit);
+                    a.pos = next;
                     a.vehicle = (a.id as usize) < vehicles;
                 }
                 self.queues.clear();
@@ -141,7 +150,8 @@ impl Simulation {
                 m.engaged = b.frame().engaged;
                 m.arrived = 0;
                 m.moving = b.frame().moved;
-                for (a, u) in self.actors.iter_mut().zip(b.units()) {
+                for ((a, history), u) in self.actors.iter_mut().zip(&mut self.motion).zip(b.units()) {
+                    let old = *a;
                     if !u.alive() || a.generation != u.gen_id {
                         a.selected = false;
                     }
@@ -150,6 +160,10 @@ impl Simulation {
                     a.team = u.team;
                     a.hp = u.hp.clamp(0, 100) as u8;
                     a.visible = u.alive() && (u.team == 0 || b.visible(0, u.pos));
+                    let same = m.tick != 0 && a.visible && old.visible && old.hp != 0 && old.generation == a.generation;
+                    // A two-axis cell crossing could cut a blocked corner.
+                    let corner = old.pos[0] as i32 / 16 != u.pos.x / 16 && old.pos[1] as i32 / 16 != u.pos.y / 16;
+                    *history = Motion::between(old.pos, a.pos, same && !corner, 3.0);
                 }
                 self.selected.retain(|&i| self.actors[i].selected);
                 m.selected = self.selected.len();
@@ -167,7 +181,9 @@ impl Simulation {
                 m.state_hash = s.state_hash();
                 m.queued = s.queued();
                 m.moving = 0;
-                for (a, u) in self.actors.iter_mut().zip(&s.units) {
+                for ((a, history), u) in self.actors.iter_mut().zip(&mut self.motion).zip(&s.units) {
+                    // The only larger jump is wrapping to the other map edge.
+                    *history = Motion::between(a.pos, u.pos, m.tick != 0, 10.001);
                     m.moving += usize::from(m.tick != 0 && a.pos != u.pos);
                     a.pos = u.pos;
                 }
