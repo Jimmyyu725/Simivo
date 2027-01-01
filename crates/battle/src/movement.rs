@@ -249,8 +249,10 @@ fn needs_regroup(paths: &Paths, unit: &Unit, goal: Pos) -> bool {
 }
 
 fn regroup_complete(paths: &Paths, unit: &Unit, next: Pos, goal: Pos, push: Pos) -> bool {
-    paths.on_home_side(unit.team, unit.sector, next)
-        && (next == goal || ((next.x - goal.x).abs() <= 1 && (next.y - goal.y).abs() <= 1 && push != Pos::default()))
+    // The idle path falls back to the opposing rally field when a
+    // separation impulse cancels the final step. Do not hand it a
+    // still-occupied slot, even when the unit has crossed the wall.
+    next == goal && push == Pos::default() && paths.on_home_side(unit.team, unit.sector, next)
 }
 
 fn formation(scene: Scene, unit: &Unit, local: usize) -> Pos {
@@ -353,13 +355,8 @@ mod tests {
         let scene = Scene::Dense;
         let paths = Paths::new(scene);
 
-        // Crowded formation slot: an ally holding unit 0's exact slot (1002, 1024) must still let regroup finish.
-        let mut units = [
-            spawn(scene, 0, 2, 0),
-            spawn(scene, 1, 2, 0),
-            spawn(scene, 2, 2, 0),
-            spawn(scene, 3, 2, 0),
-        ];
+        // Stand next to an occupied slot, then yield to normal flow when it clears.
+        let mut units = std::array::from_fn::<_, 4, _>(|id| spawn(scene, id, 2, 0));
         units[0].pos = Pos::new(1060, 1024);
         units[1].pos = Pos::new(1002, 1024);
         units[2].pos = Pos::new(1900, 1900);
@@ -373,27 +370,25 @@ mod tests {
         let mut movement = Movement::new();
         movement.begin_regroup(scene, &paths, 0, &units);
         assert!(movement.is_regrouping(0, &units[0]));
-        let mut cleared_at = None;
         for tick in 1..=80 {
             movement.step_with_orders(&mut units, &paths, scene, tick, &orders);
-            if !movement.is_regrouping(0, &units[0]) {
-                cleared_at = Some(units[0].pos);
-                break;
+            if tick >= 40 {
+                let pos = units[0].pos;
+                assert!(paths.on_home_side(0, 0, pos));
+                assert!((pos.x - 1002).abs() <= 1 && (pos.y - 1024).abs() <= 1);
             }
         }
-        let pos = cleared_at.expect("crowded regroup should terminate near formation");
-        assert!(paths.on_home_side(0, 0, pos));
-        assert!((pos.x - 1002).abs() <= 1 && (pos.y - 1024).abs() <= 1);
+        let mut clear = orders;
+        clear[1] = Some(Order::Move { actor_gen: 0, goal: Pos::new(820, 1024) });
+        for tick in 81..=120 {
+            movement.step_with_orders(&mut units, &paths, scene, tick, &clear);
+        }
+        assert_eq!(units[0].pos, Pos::new(1002, 1024));
         assert_eq!(movement.active_regroups(), 0);
 
         // Crowded gap exit: unit 1 returns around solid wall y=1316 via gap row 81 (y=1296..1311)
         // while an ally stands directly at the home-side exit (1006, 1308) without overlapping (1000, 1316).
-        let mut exit_units = [
-            spawn(scene, 0, 2, 0),
-            spawn(scene, 1, 2, 0),
-            spawn(scene, 2, 2, 0),
-            spawn(scene, 3, 2, 0),
-        ];
+        let mut exit_units = std::array::from_fn::<_, 4, _>(|id| spawn(scene, id, 2, 0));
         exit_units[0].pos = Pos::new(1006, 1308);
         exit_units[1].pos = Pos::new(1060, 1316);
         exit_units[2].pos = Pos::new(1900, 1900);
