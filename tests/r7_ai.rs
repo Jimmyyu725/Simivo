@@ -1565,7 +1565,7 @@ fn bt_reactive_selector_preemption_cleans_nested_state_in_post_order() {
 fn bt_reactive_sequence_guard_timeout_parallel_and_subtree_interrupt() {
     let mut handler = TestBtHandler;
 
-    // 1. ReactiveSequence: earlier condition fails while later action is Running -> ConditionFailed.
+    // 1. ReactiveSequence: earlier sibling fails while later action is Running -> Preempted.
     {
         let mut b: BtBuilder<BtCond, BtAct> = BtBuilder::new();
         let c = b.condition(BtCond::PowerOk);
@@ -1581,7 +1581,7 @@ fn bt_reactive_sequence_guard_timeout_parallel_and_subtree_interrupt() {
         ctx.power_ok = false;
         assert_eq!(state.tick(&tree, &mut ctx, &mut handler, 1, 1).expect("t1"), BtStatus::Failure);
         assert_eq!(ctx.slow_ticks, 1, "aborted leaf must not tick on failing tick");
-        assert_eq!(ctx.aborts, vec![(BtAct::Slow, AbortReason::ConditionFailed, 1)]);
+        assert_eq!(ctx.aborts, vec![(BtAct::Slow, AbortReason::Preempted, 1)]);
         assert!(state.active_nodes().is_empty());
     }
 
