@@ -2775,6 +2775,9 @@ dependencies = [
 [[package]]
 name = "simivo-ai"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "simivo-battle"
@@ -2850,6 +2853,7 @@ dependencies = [
 name = "simivo-navigation"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "simivo-spatial",
 ]
 
@@ -2925,6 +2929,8 @@ dependencies = [
  "simivo-navigation",
  "simivo-physics",
  "simivo-sandbox",
+ "simivo-save",
+ "simivo-scene",
  "simivo-spatial",
 ]
 

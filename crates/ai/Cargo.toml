@@ -8,5 +8,12 @@ license.workspace = true
 repository.workspace = true
 description = "Deterministic perception, belief memory, events, state machines, behavior trees and decisions for Simivo"
 
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+
 [lints]
 workspace = true

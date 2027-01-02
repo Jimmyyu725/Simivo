@@ -6,6 +6,7 @@ use crate::{AgentId, AiError, Epoch, Hasher64, SimTick};
 
 /// A single AI-level notification with monotonic sequence and priority.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiEvent<E> {
     pub seq: u64,
     pub tick: SimTick,
@@ -16,6 +17,7 @@ pub struct AiEvent<E> {
 
 /// Independent reader position on an [`EventBus`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventCursor {
     next_seq: u64,
     epoch: Option<Epoch>,
@@ -40,6 +42,7 @@ impl EventCursor {
 
 /// Bounded, epoch-aware event mailbox supporting chronological and priority reads.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct EventBus<E> {
     epoch: Option<Epoch>,
     last_tick: Option<SimTick>,

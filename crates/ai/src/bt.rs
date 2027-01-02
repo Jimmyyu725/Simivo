@@ -4,10 +4,12 @@ use crate::{AiError, Epoch, Hasher64, SimTick};
 
 /// Handle identifying a node inside a [`BehaviorTree`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NodeId(pub u32);
 
 /// Execution status returned by ticking a behavior tree node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BtStatus {
     Success,
     Failure,
@@ -16,6 +18,7 @@ pub enum BtStatus {
 
 /// Why a running behavior tree action or subtree was interrupted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AbortReason {
     Preempted,
     ConditionFailed,
@@ -51,6 +54,7 @@ pub enum BtNode<C, A> {
 
 /// Trace event category for deterministic replay auditing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum BtTraceKind {
     Evaluated(BtStatus),
     Aborted(AbortReason),
@@ -58,6 +62,7 @@ pub enum BtTraceKind {
 
 /// One node evaluation or abort event recorded in [`BtState::trace`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BtTraceEvent {
     pub tick: SimTick,
     pub node: NodeId,
@@ -293,6 +298,7 @@ fn validate_tree_dfs<C, A>(
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct NodeRuntime {
     running: bool,
     child_cursor: usize,
@@ -332,6 +338,7 @@ fn mix_option_status(h: &mut Hasher64, status: Option<BtStatus>) {
 
 /// Per-agent mutable execution state for a [`BehaviorTree`].
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BtState {
     epoch: Option<Epoch>,
     last_tick: Option<SimTick>,

@@ -23,6 +23,7 @@ pub const OCTILE_DIAGONAL_SCALE: u64 = 14;
 /// Integer grid cell coordinate. Origin `(0, 0)` is the minimum corner;
 /// `+x` points east/right and `+y` points south/down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Cell {
     pub x: i32,
     pub y: i32,
@@ -78,6 +79,7 @@ impl From<Cell> for Point {
 
 /// Validated non-empty navigation grid dimensions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GridSize {
     pub width: u32,
     pub height: u32,
@@ -136,6 +138,7 @@ impl GridSize {
 /// Traversal cost to enter a cell. Zero represents an impassable cell;
 /// positive values in `1..=MAX_CELL_COST` represent passable terrain weights.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CellCost(u32);
 
 impl CellCost {
@@ -181,6 +184,7 @@ impl CellCost {
 
 /// Grid neighbor connectivity and step-cost scaling.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Topology {
     /// Four orthogonal neighbors (N, E, S, W). Step cost equals the entered cell/footprint cost.
     #[default]
@@ -217,6 +221,7 @@ impl Topology {
 
 /// Explicit, cross-platform deterministic tie-breaking among equal `(cost, hops)` routes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TieBreak {
     /// Prefer the smallest row-major neighbor index `y * width + x`
     /// (4-way: N, W, E, S; 8-way: NW, N, NE, W, E, SW, S, SE).
@@ -251,6 +256,7 @@ impl TieBreak {
 
 /// Axis-aligned rectangular footprint in grid cells anchored at its minimum corner `origin`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Footprint {
     pub origin: Cell,
     pub width: u16,
@@ -302,6 +308,7 @@ impl Footprint {
 
 /// Rectangular agent clearance anchored at the agent's top-left cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AgentFootprint {
     pub width: u16,
     pub height: u16,
@@ -446,10 +453,12 @@ pub enum StartPolicy {
 
 /// Monotonic grid content revision incremented whenever effective passability or cost changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NavRevision(pub u64);
 
 /// Combined world generation and grid revision stamp for stale-plan rejection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NavEpoch {
     pub world_generation: u64,
     pub grid_revision: NavRevision,
@@ -563,6 +572,7 @@ pub enum PathFailure {
 
 /// A validated shortest path excluding the start cell and ending at an arrived anchor.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NavPath {
     pub epoch: NavEpoch,
     pub topology: Topology,

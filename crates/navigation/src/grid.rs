@@ -28,6 +28,7 @@ impl CellBounds {
 /// Mutable navigation grid storing static terrain costs, reference-counted
 /// dynamic blockers, cost overrides, and dynamic traversal penalties.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NavGrid {
     size: GridSize,
     world_generation: u64,

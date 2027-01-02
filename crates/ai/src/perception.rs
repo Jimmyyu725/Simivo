@@ -8,6 +8,7 @@ use crate::{Coord2, Epoch, Footprint2, Hasher64, SimTick, SubjectId};
 
 /// Sensory modality for an incoming stimulus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SenseChannel {
     Sight,
     Sound,
@@ -43,6 +44,7 @@ impl SenseChannel {
 
 /// A live sensor stimulus. `subject` is present only while actively sensed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Stimulus<P, T> {
     pub subject: SubjectId,
     pub channel: SenseChannel,

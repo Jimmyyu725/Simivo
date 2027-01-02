@@ -55,15 +55,18 @@ pub type Epoch = u64;
 
 /// Stable identifier for an AI-controlled agent or controller.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AgentId(pub u64);
 
 /// Stable identifier for an observed subject during active perception.
 /// Never exposed by [`memory::MemoryStore`] queries once converted to a belief.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SubjectId(pub u64);
 
 /// Integer 2D grid or tile coordinate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Coord2 {
     pub x: i32,
     pub y: i32,
@@ -108,6 +111,7 @@ impl Coord2 {
 
 /// Axis-aligned integer 2D footprint with top-left `origin` and positive `width`/`height`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Footprint2 {
     pub origin: Coord2,
     pub width: i32,

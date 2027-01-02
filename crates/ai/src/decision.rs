@@ -20,6 +20,7 @@ pub enum ClockAction {
 
 /// Deterministic decision cadence throttler with epoch and rewind handling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DecisionClock {
     interval: u64,
     epoch: Option<Epoch>,
@@ -84,6 +85,7 @@ impl DecisionClock {
 
 /// Deterministic SplitMix64 PRNG for reproducible AI choices and tie-breaking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DecisionRng {
     state: u64,
 }

@@ -11,9 +11,11 @@ description = "Fixed-step scenes and portable command replay for Simivo"
 [dependencies]
 simivo-core = { path = "../core" }
 simivo-spatial = { path = "../spatial" }
-simivo-navigation = { path = "../navigation" }
+simivo-navigation = { path = "../navigation", features = ["serde"] }
 simivo-physics = { path = "../physics" }
-simivo-ai = { path = "../ai" }
+simivo-ai = { path = "../ai", features = ["serde"] }
+simivo-scene = { path = "../scene" }
+simivo-save = { path = "../save" }
 simivo-city = { path = "../city", default-features = false }
 simivo-battle = { path = "../battle", default-features = false }
 simivo-sandbox = { path = "../sandbox", default-features = false }

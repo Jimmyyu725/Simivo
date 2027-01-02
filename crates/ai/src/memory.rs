@@ -9,7 +9,34 @@ use crate::perception::{PerceptionSnapshot, SenseChannel, Stimulus};
 use crate::{AiError, Epoch, Hasher64, SimTick, SubjectId};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 struct RedactedId(SubjectId);
+
+#[cfg(feature = "serde")]
+mod vec_map {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    pub fn serialize<S, K, V>(map: &BTreeMap<K, V>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+        K: Serialize,
+        V: Serialize,
+    {
+        let pairs: Vec<(&K, &V)> = map.iter().collect();
+        pairs.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D, K, V>(deserializer: D) -> Result<BTreeMap<K, V>, D::Error>
+    where
+        D: Deserializer<'de>,
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+    {
+        let pairs = Vec::<(K, V)>::deserialize(deserializer)?;
+        Ok(pairs.into_iter().collect())
+    }
+}
 
 impl fmt::Debug for RedactedId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -20,6 +47,7 @@ impl fmt::Debug for RedactedId {
 /// A remembered belief about an external subject.
 /// Intentionally omits `SubjectId` so callers cannot target hidden handles after loss of sight.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MemoryFact<P, T> {
     pub position: P,
     pub payload: T,
@@ -48,10 +76,19 @@ pub struct MemoryReport {
 
 /// Bounded, fog-safe, disprovable belief store correlated internally by hidden `SubjectId`.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "P: serde::Serialize, T: serde::Serialize",
+        deserialize = "P: serde::Deserialize<'de>, T: serde::Deserialize<'de>"
+    ))
+)]
 pub struct MemoryStore<P, T> {
     epoch: Option<Epoch>,
     last_tick: SimTick,
     capacity: usize,
+    #[cfg_attr(feature = "serde", serde(with = "vec_map"))]
     entries: BTreeMap<RedactedId, MemoryFact<P, T>>,
 }
 
@@ -227,6 +264,7 @@ impl<P: Copy + Ord, T: Clone + Ord> MemoryStore<P, T> {
 
 /// Entry stored inside a [`Blackboard`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BlackboardEntry<V> {
     pub value: V,
     pub updated_at: SimTick,
@@ -239,9 +277,18 @@ fn is_expired<V>(entry: &BlackboardEntry<V>, now: SimTick) -> bool {
 
 /// Deterministic, epoch-scoped, TTL-capable key-value store shared across AI subsystems.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "K: serde::Serialize, V: serde::Serialize",
+        deserialize = "K: serde::Deserialize<'de> + Ord, V: serde::Deserialize<'de>"
+    ))
+)]
 pub struct Blackboard<K, V> {
     epoch: Option<Epoch>,
     last_tick: Option<SimTick>,
+    #[cfg_attr(feature = "serde", serde(with = "vec_map"))]
     entries: BTreeMap<K, BlackboardEntry<V>>,
 }
 

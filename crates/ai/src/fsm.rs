@@ -4,6 +4,7 @@ use crate::{AiError, Epoch, Hasher64, SimTick};
 
 /// Audit record of one state transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TransitionRecord<S> {
     pub tick: SimTick,
     pub from: S,
@@ -58,6 +59,7 @@ pub struct FsmStepReport<S> {
 /// Deterministic finite state machine with interrupt guards, bounded multi-hop
 /// transitions, epoch/rewind reset, and a bounded transition history.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StateMachine<S> {
     initial: S,
     state: S,
@@ -307,6 +309,7 @@ impl<S: Copy + Eq> StateMachine<S> {
 
 /// Deterministic progress watchdog for detecting stalled goals or routes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StuckMonitor {
     best_metric: i64,
     last_progress_tick: SimTick,
