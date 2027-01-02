@@ -287,6 +287,7 @@ struct DistressEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 enum RescuerCond {
     HasPlayerOrder,
     HasDebrisTarget,
@@ -777,7 +778,7 @@ impl EvacuationWorld {
             }
         }
 
-        let mut nav = NavGrid::from_base_costs(size, base_costs, generation).map_err(|e| e.to_string())?;
+        let nav = NavGrid::from_base_costs(size, base_costs, generation).map_err(|e| e.to_string())?;
 
         let exit_goals: Vec<GoalRegion> = exit_footprints.iter().copied().map(GoalRegion::zone).collect();
         let exit_flow_spec = FlowSpec::multi(exit_goals)
@@ -1365,7 +1366,6 @@ impl EvacuationWorld {
             let _ = self.collision.query_shape_into(civ_shape, pose, exit_hazard_filter, &mut self.overlap_buf);
 
             let mut in_exit_zone = at_goal_cell;
-            let mut in_hazard = false;
             let mut severe_hazard = false;
             self.stimuli_buf.clear();
 
@@ -1384,7 +1384,6 @@ impl EvacuationWorld {
                 } else if tag == TAG_HAZARD
                     && let Some(hz) = self.hazards.get(id)
                 {
-                    in_hazard = true;
                     let dist = civ_pos.distance(cell_center(hz.spec.center));
                     let is_severe = self.aftershock && hz.radius_world > 0.0 && dist <= hz.radius_world * 0.65;
                     if is_severe {

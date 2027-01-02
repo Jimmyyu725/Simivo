@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["vendor/bevy"]
+exclude = ["vendor/bevy", "crates/physics/spikes/rapier-eval"]
 
 [workspace.package]
 version = "0.1.0"
@@ -56,6 +56,8 @@ render = ["bevy", "gpu", "simivo-bevy/render"]
 simivo-core = { path = "crates/core" }
 simivo-spatial = { path = "crates/spatial" }
 simivo-navigation = { path = "crates/navigation" }
+simivo-physics = { path = "crates/physics" }
+simivo-ai = { path = "crates/ai" }
 simivo-traffic = { path = "crates/traffic" }
 glam.workspace = true
 simivo-orbit = { path = "crates/orbit" }

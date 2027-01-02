@@ -2685,16 +2685,22 @@ name = "simivo"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "simivo-ai",
  "simivo-bevy",
  "simivo-camera",
  "simivo-core",
  "simivo-gpu",
  "simivo-navigation",
  "simivo-orbit",
+ "simivo-physics",
  "simivo-planet",
  "simivo-spatial",
  "simivo-traffic",
 ]
+
+[[package]]
+name = "simivo-ai"
+version = "0.1.0"
 
 [[package]]
 name = "simivo-battle"
@@ -2774,6 +2780,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "simivo-physics"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "simivo-planet"
 version = "0.1.0"
 dependencies = [
@@ -2808,9 +2821,12 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "simivo-ai",
  "simivo-battle",
  "simivo-city",
  "simivo-core",
+ "simivo-navigation",
+ "simivo-physics",
  "simivo-sandbox",
  "simivo-spatial",
 ]

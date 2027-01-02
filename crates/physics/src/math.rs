@@ -342,6 +342,7 @@ impl Rot2 {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn mul(self, rhs: Self) -> Self {
         let cos = self.cos * rhs.cos - self.sin * rhs.sin;
         let sin = self.sin * rhs.cos + self.cos * rhs.sin;
@@ -420,6 +421,7 @@ impl Pose2 {
     }
 
     #[inline]
+    #[allow(clippy::should_implement_trait)]
     pub fn mul(self, rhs: Self) -> Self {
         Self { translation: self.transform_point(rhs.translation), rotation: self.rotation.mul(rhs.rotation) }
     }
