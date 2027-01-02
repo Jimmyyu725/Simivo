@@ -425,9 +425,7 @@ impl PhysicsWorld {
                 body.wake();
             }
         }
-        if body_type != BodyType::Static && (linear_velocity != Vec2::ZERO || angular_velocity != 0.0) {
-            self.wake_sleepers_around(id, body_aabb);
-        }
+        self.wake_sleepers_around(id, body_aabb);
         Ok(())
     }
 
@@ -1142,15 +1140,15 @@ impl PhysicsWorld {
                     adj.entry(contact.a).or_default().push(contact.b);
                     adj.entry(contact.b).or_default().push(contact.a);
                 }
-                (BodyType::Dynamic, BodyType::Kinematic) => {
-                    if body_b.linear_velocity != Vec2::ZERO || body_b.angular_velocity != 0.0 {
-                        blocked_by_kinematic.insert(contact.a);
-                    }
+                (BodyType::Dynamic, BodyType::Kinematic)
+                    if body_b.linear_velocity != Vec2::ZERO || body_b.angular_velocity != 0.0 =>
+                {
+                    blocked_by_kinematic.insert(contact.a);
                 }
-                (BodyType::Kinematic, BodyType::Dynamic) => {
-                    if body_a.linear_velocity != Vec2::ZERO || body_a.angular_velocity != 0.0 {
-                        blocked_by_kinematic.insert(contact.b);
-                    }
+                (BodyType::Kinematic, BodyType::Dynamic)
+                    if body_a.linear_velocity != Vec2::ZERO || body_a.angular_velocity != 0.0 =>
+                {
+                    blocked_by_kinematic.insert(contact.b);
                 }
                 _ => {}
             }

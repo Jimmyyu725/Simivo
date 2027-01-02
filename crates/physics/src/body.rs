@@ -832,7 +832,7 @@ impl RigidBody {
     /// True if this dynamic body is awake and active in dynamics integration.
     #[inline]
     pub const fn is_awake_dynamic(&self) -> bool {
-        self.enabled && self.body_type == BodyType::Dynamic && !self.sleeping
+        self.enabled && matches!(self.body_type, BodyType::Dynamic) && !self.sleeping
     }
 
     /// Integrate velocities over `dt` (gravity, accumulated forces/torques, damping, speed caps).
