@@ -1635,7 +1635,7 @@ fn bt_reactive_sequence_guard_timeout_parallel_and_subtree_interrupt() {
         assert!(ctx.aborts.is_empty());
     }
 
-    // 4. Parallel: hitting success_threshold or failure_threshold aborts still-running sibling with Cancelled.
+    // 4. Parallel: hitting success_threshold or failure_threshold aborts still-running sibling with Preempted.
     for (succ_t, fail_t, next_fast, expected_root) in
         [(1, 2, BtStatus::Success, BtStatus::Success), (2, 1, BtStatus::Failure, BtStatus::Failure)]
     {
@@ -1650,7 +1650,7 @@ fn bt_reactive_sequence_guard_timeout_parallel_and_subtree_interrupt() {
         assert_eq!(state.tick(&tree, &mut ctx, &mut handler, 1, 0).expect("p0"), BtStatus::Running);
         ctx.fast_status = next_fast;
         assert_eq!(state.tick(&tree, &mut ctx, &mut handler, 1, 1).expect("p1"), expected_root);
-        assert_eq!(ctx.aborts, vec![(BtAct::Slow, AbortReason::Cancelled, 1)]);
+        assert_eq!(ctx.aborts, vec![(BtAct::Slow, AbortReason::Preempted, 1)]);
         assert!(state.active_nodes().is_empty());
     }
 
