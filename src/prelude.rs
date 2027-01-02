@@ -10,6 +10,15 @@
 pub use crate::core::{AdvanceReport, Module, Schedule, ScheduleError, Tick};
 
 // Keep weighted edges distinct from the traffic model's single-lane roads.
+pub use crate::navigation::{
+    AgentFootprint, AvoidanceAgent, AvoidanceConfig, AvoidanceResult, Cell, CellCost, DeltaReceipt, FlowField,
+    FlowFieldCache, FlowSample, FlowSpec, FlowStatus, Footprint, GoalRegion, GridCrowdConfig, GridSize,
+    GridStepAction, GridStepAgent, GridStepDecision, GroupAgentOrigin, GroupSlotAssignment, InvalidationPolicy,
+    LocalAvoidance, NAVIGATION_API_VERSION, NavEpoch, NavError, NavGrid, NavPath, NavRevision, ObstacleDelta,
+    ObstacleOp, PathFailure, PathOutcome, PathRequest, PathScratch, PlanStatus, ReachMetric, ReplanReason,
+    StartPolicy, TieBreak, Topology, assign_group_slots, find_path, replan_if_needed, resolve_grid_crowd,
+    validate_path,
+};
 pub use crate::spatial::{Point, PointGrid, Road as RoadEdge, RoadNetwork, Route, RouteTree, SpatialError};
 pub use crate::traffic::{Mode as TrafficMode, Traffic, TrafficError, Vehicle};
 

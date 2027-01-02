@@ -41,6 +41,7 @@ pub use simivo_bevy as bevy;
 pub use simivo_core as core;
 #[cfg(feature = "gpu")]
 pub use simivo_gpu as gpu;
+pub use simivo_navigation as navigation;
 pub use simivo_planet as planet;
 pub use simivo_spatial as spatial;
 pub use simivo_traffic as traffic;
