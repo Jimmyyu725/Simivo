@@ -1,8 +1,23 @@
-use crate::{ColliderHandle, ColliderId};
+use crate::{BodyHandle, BodyId, ColliderHandle, ColliderId};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Validation and query errors returned by [`crate::CollisionWorld`] and geometry constructors.
+/// Specific structural or validation failure while restoring a [`crate::PhysicsSnapshot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SnapshotErrorKind {
+    ZeroWorldGeneration,
+    UnsortedOrDuplicateBodyId,
+    InvalidBodyState,
+    InvalidSlotPool,
+    DanglingActiveContact,
+    UnsortedOrDuplicateActiveContact,
+    DanglingActiveSensor,
+    UnsortedOrDuplicateActiveSensor,
+    DigestMismatch,
+}
+
+/// Validation and query errors returned by [`crate::CollisionWorld`], [`crate::PhysicsWorld`],
+/// and geometry constructors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PhysicsError {
     /// A coordinate, angle, distance, or vector component was `NaN` or infinite.
@@ -33,6 +48,26 @@ pub enum PhysicsError {
     SlotExhausted,
     /// A kinematic slide configuration had zero iterations or negative/non-finite tolerances.
     InvalidSlideConfig,
+    /// A dynamic body had invalid mass, inertia, or auto-density shape area.
+    InvalidMass,
+    /// A surface material had invalid friction, restitution, or density.
+    InvalidMaterial,
+    /// Linear or angular damping was negative or non-finite.
+    InvalidDamping,
+    /// Fixed simulation timestep was non-positive or non-finite.
+    InvalidTimestep,
+    /// Solver configuration had zero iterations or invalid stabilization parameters.
+    InvalidSolverConfig,
+    /// Attempted to insert a rigid body whose [`BodyId`] already exists in the world.
+    DuplicateBody { id: BodyId },
+    /// Referenced a [`BodyId`] that does not exist in the world.
+    UnknownBody { id: BodyId },
+    /// Referenced a [`BodyHandle`] that was despawned or belongs to a prior world generation.
+    StaleBodyHandle { handle: BodyHandle },
+    /// Snapshot version does not match [`crate::PHYSICS_SNAPSHOT_VERSION`].
+    UnsupportedSnapshotVersion { expected: u32, found: u32 },
+    /// Snapshot failed structural, referential, or digest validation.
+    InvalidSnapshot(SnapshotErrorKind),
 }
 
 impl fmt::Display for PhysicsError {
@@ -56,6 +91,22 @@ impl fmt::Display for PhysicsError {
             ),
             Self::SlotExhausted => f.write_str("collider slot or world generation counter exhausted"),
             Self::InvalidSlideConfig => f.write_str("kinematic slide configuration is invalid"),
+            Self::InvalidMass => f.write_str("rigid body mass or moment of inertia is invalid"),
+            Self::InvalidMaterial => f.write_str("physics material parameters are invalid"),
+            Self::InvalidDamping => f.write_str("rigid body damping must be finite and non-negative"),
+            Self::InvalidTimestep => f.write_str("simulation timestep must be finite and strictly positive"),
+            Self::InvalidSolverConfig => f.write_str("rigid body solver configuration is invalid"),
+            Self::DuplicateBody { id } => write!(f, "rigid body {} already exists in the world", id.0),
+            Self::UnknownBody { id } => write!(f, "rigid body {} does not exist in the world", id.0),
+            Self::StaleBodyHandle { handle } => write!(
+                f,
+                "rigid body handle (world_gen={}, id={}) is stale or despawned",
+                handle.world_generation, handle.id.0
+            ),
+            Self::UnsupportedSnapshotVersion { expected, found } => {
+                write!(f, "unsupported physics snapshot version {found}; expected {expected}")
+            }
+            Self::InvalidSnapshot(kind) => write!(f, "invalid physics snapshot: {kind:?}"),
         }
     }
 }

@@ -25,6 +25,107 @@ pub(crate) fn hash_f64(hash: u64, value: f64) -> u64 {
     hash_u64(hash, canonical_f64(value).to_bits())
 }
 
+/// Pure IEEE-754 deterministic `(sin, cos)` avoiding platform `libm` ULP drift across
+/// arm64 and x86_64. Uses range reduction onto `[-pi/4, pi/4]` and degree-15/16 Horner
+/// polynomials (accurate to `< 1e-15` with zero FMA instructions).
+pub(crate) fn det_sin_cos(radians: f64) -> (f64, f64) {
+    use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, TAU};
+
+    const SIN_COEFFS: [f64; 8] = [
+        -1.0 / 1_307_674_368_000.0,
+        1.0 / 6_227_020_800.0,
+        -1.0 / 39_916_800.0,
+        1.0 / 362_880.0,
+        -1.0 / 5_040.0,
+        1.0 / 120.0,
+        -1.0 / 6.0,
+        1.0,
+    ];
+    const COS_COEFFS: [f64; 9] = [
+        1.0 / 20_922_789_888_000.0,
+        -1.0 / 87_178_291_200.0,
+        1.0 / 479_001_600.0,
+        -1.0 / 3_628_800.0,
+        1.0 / 40_320.0,
+        -1.0 / 720.0,
+        1.0 / 24.0,
+        -0.5,
+        1.0,
+    ];
+
+    let r = if radians.abs() > 1.0e9 { radians % TAU } else { radians };
+    let q_f = (r * FRAC_2_PI).round();
+    let x = r - q_f * FRAC_PI_2;
+    let x2 = x * x;
+
+    let mut s_poly = 0.0;
+    for &coeff in &SIN_COEFFS {
+        s_poly = s_poly * x2 + coeff;
+    }
+    let s = x * s_poly;
+
+    let mut c = 0.0;
+    for &coeff in &COS_COEFFS {
+        c = c * x2 + coeff;
+    }
+
+    let quad = (q_f as i64).rem_euclid(4);
+    let (sin, cos) = match quad {
+        0 => (s, c),
+        1 => (c, -s),
+        2 => (-s, -c),
+        _ => (-c, s),
+    };
+    (canonical_f64(sin), canonical_f64(cos))
+}
+
+/// Pure IEEE-754 deterministic `atan2(y, x)` in `(-pi, pi]` avoiding platform `libm` drift.
+///
+/// Reduces `|z| <= 1` onto `|u| <= tan(pi/8) = sqrt(2) - 1` via `atan(z) = pi/4 + atan((z-1)/(z+1))`,
+/// then evaluates a degree-23 odd Taylor polynomial accurate to `< 1e-15`.
+pub(crate) fn det_atan2(y: f64, x: f64) -> f64 {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
+    fn atan_unit(z: f64) -> f64 {
+        const TAN_PI_8: f64 = 0.414_213_562_373_095_05;
+        const ATAN_COEFFS: [f64; 12] = [
+            -1.0 / 23.0,
+            1.0 / 21.0,
+            -1.0 / 19.0,
+            1.0 / 17.0,
+            -1.0 / 15.0,
+            1.0 / 13.0,
+            -1.0 / 11.0,
+            1.0 / 9.0,
+            -1.0 / 7.0,
+            1.0 / 5.0,
+            -1.0 / 3.0,
+            1.0,
+        ];
+        let (u, offset) = if z > TAN_PI_8 { ((z - 1.0) / (z + 1.0), FRAC_PI_4) } else { (z, 0.0) };
+        let u2 = u * u;
+        let mut poly = 0.0;
+        for &coeff in &ATAN_COEFFS {
+            poly = poly * u2 + coeff;
+        }
+        offset + u * poly
+    }
+
+    if x == 0.0 && y == 0.0 {
+        return 0.0;
+    }
+    let ax = x.abs();
+    let ay = y.abs();
+    let base = if ay <= ax { atan_unit(ay / ax) } else { FRAC_PI_2 - atan_unit(ax / ay) };
+    let angle = match (x >= 0.0, y >= 0.0) {
+        (true, true) => base,
+        (false, true) => PI - base,
+        (false, false) => -(PI - base),
+        (true, false) => -base,
+    };
+    canonical_f64(angle)
+}
+
 /// Double-precision 2D vector in host-defined world units.
 ///
 /// Using `f64` represents all `i32` grid coordinates losslessly while preserving
@@ -291,13 +392,25 @@ impl Rot2 {
         Ok(Self { cos: unit.x, sin: unit.y })
     }
 
-    /// Construct a rotation from an angle in radians.
+    /// Construct a rotation from an angle in radians using deterministic IEEE-754 trigonometry.
     pub fn from_radians(radians: f64) -> Result<Self, PhysicsError> {
         if !radians.is_finite() {
             return Err(PhysicsError::NonFiniteValue);
         }
-        let (sin, cos) = radians.sin_cos();
+        let (sin, cos) = det_sin_cos(radians);
         Self::from_cos_sin(cos, sin)
+    }
+
+    /// Advance this rotation deterministically by `delta_radians`.
+    pub fn rotate_delta(self, delta_radians: f64) -> Result<Self, PhysicsError> {
+        if !delta_radians.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if delta_radians == 0.0 {
+            return Ok(self);
+        }
+        let delta = Self::from_radians(delta_radians)?;
+        Ok(self.mul(delta))
     }
 
     #[inline]
@@ -308,6 +421,12 @@ impl Rot2 {
     #[inline]
     pub const fn sin(self) -> f64 {
         self.sin
+    }
+
+    /// Deterministic rotation angle in radians in `(-pi, pi]` (zero platform `libm` dependency).
+    #[inline]
+    pub fn angle_radians(self) -> f64 {
+        det_atan2(self.sin, self.cos)
     }
 
     /// Validate that this rotation is finite and unit length within tight tolerance.

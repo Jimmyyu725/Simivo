@@ -1,93 +1,178 @@
 # Simivo Rapier 2D 独立评估小试（`simivo-rapier-eval`）
 
-本目录是第 7 轮碰撞与物理模块中用于评估 `rapier2d` 刚体引擎的**独立小试（spike）**，专门面向集成验证（E）与跨架构验收（V）核对依赖兼容性、跨平台确定性及逐步快照回放一致性，再决定是否纳入 Simivo 主引擎。
+本目录是 Simivo 第 8 轮刚体物理路线评审中的**独立评估小试（spike）**，已对齐 R8 统一的跨架构确定性与快照恢复验收契约，用于由集成验证（E）与独立审计（V）在 Mac arm64 与 NAS x86_64 上直接执行实测对拍，再决定是否将 `rapier2d` 保留为独立可选后端，或彻底采用 Simivo 自研纯 Rust `f64` 刚体求解器。
 
-## 为什么刻意隔离在 Simivo 主工作区与 `Cargo.lock` 之外
-
-1. **避免提前锁死根 `Cargo.lock`**：Simivo 根 `Cargo.toml` 使用 `members = ["crates/*"]`（单层目录匹配，不包含嵌套路径 `crates/physics/spikes/rapier-eval`），同时本目录的 `Cargo.toml` 显式声明了独立的空 `[workspace]` 表。即使在本目录或通过 `--manifest-path` 执行 Cargo 命令，也不会隐式并入主工作区，更不会改动主仓根 `Cargo.lock`。
-2. **保护主仓 `--frozen` 与零依赖边界**：Simivo 的 `tools/round.py final` 全程使用 `--frozen` 离线锁死构建，且明确要求 `simivo-core` / `simivo-spatial` 零外部依赖、`simivo-physics` 仅依赖 `serde`、`simivo-scenes` 依赖树不渗入重型或图形依赖。在评估通过并做出采用决策前，刚体实验依赖不得进入主工作区。
-3. **本小试不自行编译**：按照项目编译节奏规范，子任务仅提交代码、测试与静态核对清单；所有构建、测试与跨机对比均由 E / V 在独立清单上集中执行。
+> **诚实审计原则**：本小试**绝不预先假设** `rapier2d 0.23.1` 一定能通过跨架构位级一致（Mac arm64 ↔ NAS x86_64）或双切点 JSON 快照续跑校验。E 与 V 须按实际运行结果如实记录 `PASS` / `FAIL`、首个分叉拍号与 `diff -u` 证据。
 
 ---
 
-## 版本选择与依赖说明
+## 为什么必须完全隔离在 Simivo 根工作区与根 `Cargo.lock` 之外
 
-- **选定版本**：`rapier2d = "0.23.1"`，启用 `features = ["enhanced-determinism", "serde-serialize"]`，配合 `serde = "1"`（`derive`）与 `serde_json = "1"`，不引入 `bincode` 等额外序列化库。
-- **为何选 `0.23.1` 而非 `0.22.0`**：
-  - `0.23.1` 沿用了稳定的 0.22/0.23 `PhysicsPipeline::step` 接口（`DefaultBroadPhase = BroadPhaseMultiSap`、`query_pipeline: Option<&mut QueryPipeline>`、`nalgebra 0.33`、`parry2d 0.18`、`simba 0.9`）。
-  - 经源码核查，`rapier2d 0.22.0` 中 `SAPLayer.regions`（`HashMap<Point<i32>, BroadPhaseProxyIndex>`）缺少 `serialize_to_vec_tuple`，直接用 `serde_json` 序列化 `DefaultBroadPhase` 会在运行时报 `"key must be a string"` 失败；`0.23.0` / `0.23.1` 已为该字段补齐 `serialize_to_vec_tuple` / `deserialize_from_vec_tuple`，确保纯 `serde_json` 快照可完整往返。
-  - 启用 `enhanced-determinism` 时，`parry2d 0.18` 将内部哈希表切换为基于 `FxHasher32` 的 `indexmap::IndexMap` 并启用 `simba/libm_force`，且 `BroadPhaseMultiSap` 对 `reporting` 工作区显式保留容量序列化、`SAPRegion::recycle` 重建空 `BitVec`，使快照恢复后迭代与接触求解顺序一致。
-- **较新版本差异备注**：crates.io 当前最新版本已到 `rapier2d 0.36.1`（`edition = "2024"`、`rust-version = "1.86"`，`DefaultBroadPhase` 改为 `BroadPhaseBvh`，引入 `glamx 0.3` 并仍依赖 `nalgebra 0.35`，`PhysicsPipeline::step` 移除了 `query_pipeline` 参数）。若 E/V 决定在 `0.23.1` 基线之后另行评估 `0.36.x`，可按此清单对照 API 变更。
+1. **严禁改动根 `Cargo.lock`**：Simivo 根 `Cargo.toml` 显式设置了 `exclude = ["vendor/bevy", "crates/physics/spikes/rapier-eval"]`，且本目录的 `Cargo.toml` 带有独立空 `[workspace]` 表。无论从主仓目录通过 `--manifest-path` 执行还是进入本目录执行，都只会读写本目录自己的独立 `Cargo.lock`，**不得**修改 Simivo 根目录的 `Cargo.toml` 或 `Cargo.lock`。
+2. **保护主仓 `--frozen` 与轻量依赖边界**：`tools/round.py final` 全程以 `--frozen` 离线锁死构建，且要求 `simivo-core` / `simivo-spatial` 保持零外部依赖、`simivo-physics` 仅保留工作区共享的 `serde` 序列化接口、`simivo-scenes` 依赖树不引入重型物理或图形依赖。
+3. **集中编译节奏**：子任务只交付源码、单测与静态审计清单，不在工作树中自行跑 `cargo`；编译、clippy、单测与双架构实测均由 E 在集中环境统一调度执行。
 
 ---
 
-## 小试场景与回放校验设计
+## 与 Simivo 内置纯 Rust `f64` 刚体求解器（`simivo-physics`）的定位对照
 
-- **固定步长**：`FIXED_DT = 1.0 / 50.0`（20 ms，对齐 Simivo 50 Hz 固定步长），`min_ccd_dt = FIXED_DT / 100.0`，重力 `(0.0, -9.81)`。
-- **场景 A（`stacked-boxes-impulse`）**：6 个 `1.0 × 1.0` 动态方块垂直堆叠在静态地面上，左侧发射台放置开启 CCD 的动态球体；第 `30` 步对球体施加水平冲量 `(42.0, 2.0)` 撞击堆叠，连续运行 `300` 步（单测覆盖第 `150` 步撞击后与第 `20` 步撞击前两次快照续跑）。
-- **场景 B（`ramp-corridor-debris`）**：8 个圆形 + 6 个旋转方块沿左右对称双斜坡滚落进入宽 `2.30` 的窄通道，被锁定的动态闸门拦截堆积；第 `120` 步移除闸门并按 `(user_data, handle_raw_parts)` 排序确定性唤醒动态刚体，连续运行 `400` 步（单测覆盖第 `200` 步拆闸后与第 `90` 步拆闸前两次快照续跑）。
-- **状态摘要 `world_digest(&RigidBodySet) -> u64`**：64 位 FNV-1a，按 `(body.user_data, handle.into_raw_parts())` 排序后依次哈希刚体数量、标签、句柄 `(slot, generation)`、位置 `(x, y)`、旋转 `(cos, sin)`、线速度 `(vx, vy)`、角速度 `angvel`（`-0.0` 规范化为 `+0.0`）。
-- **三趟逐拍核对（`verify_scenario`）**：
-  1. **Run 1**：从 0 连续步进到 `N`，记录 `0..=N` 每拍摘要。
-  2. **Run 2**：新建全新管线从 0 步进到 `N`，逐拍断言位级一致。
-  3. **Run 3**：步进到 `mid`，经 `serde_json` 完整序列化与反序列化到全新 `PhysicsPipeline`，续跑 `mid..=N`，逐拍断言位级一致。
-
----
-
-## E 与 V 技术评估清单
-
-### 1. 依赖树与离线 `--frozen` 影响
-
-| 维度 | Simivo 现状 | 引入 `rapier2d 0.23.1` 后影响 |
+| 对比维度 | Simivo 内置 `simivo-physics`（R8 主线刚体求解器） | `simivo-rapier-eval`（外部 `rapier2d 0.23.1` 评估小试） |
 | --- | --- | --- |
-| 数学库 | 全仓统一 `glam 0.34`；`simivo-physics` 自持 `f64` 2D 数学类型 | 新增 `nalgebra 0.33` + `simba 0.9` + `parry2d 0.18` + `libm`，形成双数学库；且 `rapier2d` 默认为 `f32`（与 `simivo-physics` 的 `f64` 存在边界转换与大世界精度折中，若需 `f64` 须改用 `rapier2d-f64`） |
-| 轻量/零依赖包 | `simivo-core` / `simivo-spatial` 零外部依赖；`simivo-physics` 仅依赖 `serde` | 会引入 `indexmap 2`、`bit-vec 0.7`、`arrayvec 0.7`、`bitflags 2`、`crossbeam 0.8`、`ordered-float 4`、`rustc-hash 2`、`downcast-rs 1.2`、`approx 0.5`、`num-traits`、`num-derive`、`thiserror 1`、`spade`、`slab`、`ena` 等传递依赖 |
-| 离线构建与场景卫生 | `tools/round.py final` 全程 `--frozen`，且强制审计 `simivo-scenes` 依赖树 | 若纳入主仓，必须由 E 统一刷新根 `Cargo.lock`、同步离线 Cargo 缓存到 Mac 与 NAS，并确保 `simivo-core`、`simivo-spatial`、`simivo-physics` 默认特性与 `simivo-scenes` 不被无意串联依赖 |
+| 外部依赖与数学栈 | **零外部物理/数学/libm 依赖**（`crates/physics/Cargo.toml` 仅依赖工作区共享的 `serde`）；全 `f64` 坐标与自研多项式 `det_sin_cos` / `det_atan2` | 引入 `rapier2d 0.23.1`、`parry2d 0.18`、`nalgebra 0.33`、`simba 0.9`、`libm` 等十余个传递依赖，与主仓 `glam` / `f64` 形成双数学栈 |
+| 数值精度与跨架构确定性 | 纯 IEEE-754 `f64`、`BTreeMap`/`BTreeSet` 确定性顺序、零平台 `libm`、零 `unsafe`，设计目标为**零容差跨架构位级一致** | 默认 `f32`（需开启 `enhanced-determinism` 禁用并行/SIMD 并走 `simba/libm_force`）；Mac arm64 ↔ NAS x86_64 在 Release 下是否 0 分叉须以实测为准，不得预设通过 |
+| 快照与单机存档 | 内置版本化 `PhysicsSnapshot`（保存位姿、速度、待结算外力、槽位代数与活跃接触/传感器集合，恢复零伪事件） | 依赖 `rapier2d` 的 `serde-serialize` 全量序列化 8 个内部集合并在新 `PhysicsPipeline` 中恢复；需经 `tick = 120` 与 `tick = 250` 双切点实测验证摘要与逐刚体状态 |
+| 统一观测格式 | `PhysicsWorld::format_trace_rows` 输出 11 列标准 CSV | `--dump-body-trace` 对齐同一套 11 列标准 CSV，便于 V 用同一套审计脚本做跨机与跨求解器核查 |
+| `unsafe` 与许可证边界 | 100% `#![forbid(unsafe_code)]`，纯 `MIT OR Apache-2.0` | 适配层 `#![forbid(unsafe_code)]`，但 `rapier2d` / `parry2d` / `nalgebra` / `crossbeam` 内部含 `unsafe`；且核心依赖为单许可 `Apache-2.0` |
 
-### 2. 许可证兼容性
+---
 
-- Simivo 主仓许可证为 `MIT OR Apache-2.0`。
-- 核对 `rapier2d 0.23.1` 及其核心依赖许可证：`rapier2d`、`parry2d 0.18.0`、`nalgebra 0.33.2`、`simba 0.9.0` 均为单许可 **`Apache-2.0`**；`libm`、`indexmap`、`bit-vec`、`arrayvec` 为 `MIT` 或 `MIT OR Apache-2.0`。
-- **结论**：`Apache-2.0` 与 `MIT OR Apache-2.0` 兼容，但任何静态链接 `rapier2d` 的发行产物须遵守 `Apache-2.0` 条款（不能仅按 MIT 单方条款再分发）。若将其限制在独立可选 crate（例如 `simivo-rigidbody`）或可选 feature 下，核心引擎其余包仍可保持纯 `MIT OR Apache-2.0`。
+## R8 统一验证契约（参数、种子、双切点与 11 列 CSV）
 
-### 3. `#![forbid(unsafe_code)]` 边界
+- **固定步长**：`FIXED_DT = 1.0 / 50.0`（20 ms，50 Hz），`min_ccd_dt = FIXED_DT / 100.0`，重力 `(0.0, -9.81)`。
+- **统一时长**：两个内置场景均扩展至 **`500` 拍**（10.0 s，含第 `0` 拍初态共 `501` 拍）：
+  - **场景 A（`stacked-boxes-impulse`）**：6 个 `1.0 × 1.0` 动态方块垂直堆叠在静态地面上，左侧发射台放置开启 CCD 的球体；第 `30` 拍施加水平冲量撞击堆叠，运行至第 `500` 拍（每拍 9 个刚体，`0..=500` 共 `4,509` 条逐刚体记录）。
+  - **场景 B（`ramp-corridor-debris`）**：8 个圆形与 6 个旋转方块沿双斜坡滑入窄通道，由锁定动态闸门拦截；第 `120` 拍移除闸门并按 `(user_data, handle_raw_parts)` 确定性唤醒动态刚体，倾泻入下方接料盆运行至第 `500` 拍（第 `0..=120` 拍 22 个刚体、第 `121..=500` 拍 21 个刚体，共 `10,642` 条逐刚体记录）。
+- **双标准种子**：
+  - `SEED_STANDARD = 0x524F554E`（十进制 `1380930894`，默认值）
+  - `SEED_ALT = 1`
+  - 种子经纯整数 SplitMix64（24 位尾数 + 精确 2 的幂缩放，零 `libm` 依赖）注入有界、无初始穿透的确定性扰动（场景 A 的方块横向微偏移、撞击球初位与冲量微扰；场景 B 的斜坡初始位置与角度微扰），确保双种子产生显著不同但各自确定且有限的轨迹。
+- **双快照切点（`tick = 120` 与 `tick = 250`）**：
+  - 对每个场景和种子，先连续运行 `0..=500`（Run 1）记录全部 501 拍的摘要和逐刚体状态；
+  - 新建全新管线从头运行 `0..=500`（Run 2）逐拍比对摘要与逐刚体状态；
+  - 分别在 **`tick = 120`**（场景 A 倒塌碰撞期；场景 B 拆闸前精确边界）与 **`tick = 250`**（后期碰撞与休眠收敛期）执行 `serde_json` 完整序列化 → 反序列化到全新 `PhysicsPipeline` → 续跑至 `tick = 500`，**同时校验位级摘要与每一个刚体的全部 11 列状态**（含 `px/py/rot/vx/vy/ang_vel`、休眠态 `sleeping` 与活跃接触数 `contacts`）。
+- **11 列逐刚体确定性 CSV 协议（`--dump-body-trace <PATH>`）**：
+  - 表头严格固定为：`step,body_id,px,py,rot,vx,vy,ang_vel,sleeping,contacts,digest`
+  - 按 `(body.user_data, handle.into_raw_parts())` 规范排序；
+  - 所有浮点字段将 `-0.0` 规范化为 `+0.0`，采用 Rust 最短精确往返十进制输出（确保任意 1-ULP 差异都能被 `diff -u` 直接捕获，不因固定小数位截断掩盖分叉）；
+  - `rot` 取自 `body.rotation().angle()`（在 `enhanced-determinism` 下经 `simba/libm_force` 走纯 Rust `libm::atan2f`）；
+  - `sleeping` 取自 `body.is_sleeping()`（`true` / `false`）；
+  - `contacts` 通过 `narrow_phase.contact_pairs_with(collider_handle)` 统计 `pair.has_any_active_contact` 为真的活跃接触对数量；
+  - `digest` 为当前拍 16 位小写十六进制 FNV-1a 世界摘要（与 Simivo 其余追踪 CSV 一致）。
+- **向后兼容摘要 CSV（`--dump-trace <PATH>`）**：保留原 `scenario,tick,digest_hex` 三列格式（每场景 `501` 行，`all` 共 `1,002` 行数据）。
+- **机器可读审计摘要（`--json-summary`）**：向 stdout 输出纯净 JSON（不含杂散文本与时间戳），包含架构、种子、双切点字节数、摘要/逐刚体比对布尔值、首个分叉拍号与 `body_id`，以及里程碑拍摘要，便于 E/V 直接归档。
 
-- Simivo 通过根 `Cargo.toml` 的 `[workspace.lints.rust] unsafe_code = "forbid"` 禁止自有源码使用 `unsafe`；本小试的 `Cargo.toml`、`src/lib.rs`、`src/main.rs` 均保持 `#![forbid(unsafe_code)]`。
-- Rust 的 `unsafe_code = "forbid"` 仅作用于本 crate，不会阻断或检查外部依赖内部实现。静态核查显示：`rapier2d 0.23.1` 内部含 44 处 `unsafe` 标记（13 个文件），`parry2d 0.18.0` 含 8 处（7 个文件），底层 `nalgebra` / `crossbeam` 亦包含 `unsafe`。
-- **结论**：接入后 Simivo 适配层仍可保持 100% safe Rust，但必须在架构层面明确记录「刚体求解器位于外部可信 `unsafe` 依赖边界之内」。
+---
 
-### 4. 跨架构确定性验收流程（Mac arm64 ↔ NAS x86_64）
+## CLI 参数一览
 
-以下步骤由 E（集中构建与单测）和 V（跨机对拍）在独立清单上执行，不修改 Simivo 根 `Cargo.lock`：
-
-```sh
-# 1. 在首台机器（如 Mac arm64）集中编译、静态检查与单测，并生成独立 Cargo.lock
-cargo clippy --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --all-targets --no-deps -- -D warnings
-cargo test --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --release
-cargo run --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --release -- \
-  --dump-trace /tmp/rapier-eval-mac-arm64.csv
-
-# 2. 将同一份 crates/physics/spikes/rapier-eval/Cargo.lock 同步到 NAS x86_64 后，离线复跑
-cargo test --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --locked --release
-cargo run --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --locked --release -- \
-  --dump-trace /tmp/rapier-eval-nas-x86_64.csv
-
-# 3. 逐拍位级对拍（共 702 行数据：场景 A 301 行 + 场景 B 401 行，CSV 不含主机/时间戳字段）
-diff -u /tmp/rapier-eval-mac-arm64.csv /tmp/rapier-eval-nas-x86_64.csv
-sha256sum /tmp/rapier-eval-mac-arm64.csv /tmp/rapier-eval-nas-x86_64.csv
+```text
+simivo-rapier-eval [--seed <U64>] [--scenario <ID>] [--dump-trace <PATH>]
+                   [--dump-body-trace <PATH>] [--json-summary] [--print-all-ticks]
 ```
 
-验收记录需同时核对以下前提：
+- `--seed <U64>`：确定性种子，默认 `1380930894`（支持十进制或 `0x` 十六进制，如 `0x524F554E`、`1`）。
+- `--scenario <ID>`：`all`（默认）| `stacked-boxes-impulse` | `ramp-corridor-debris`。
+- `--dump-trace <PATH>`：导出原 3 列摘要 CSV（`scenario,tick,digest_hex`）。
+- `--dump-body-trace <PATH>`：导出 V 规定的 11 列逐刚体 CSV（`step,body_id,px,py,rot,vx,vy,ang_vel,sleeping,contacts,digest`）。
+- `--json-summary`：仅在 stdout 输出结构化 JSON 审计摘要；任意校验失败时仍会输出完整失败定位 JSON 并返回非零退出码。
+- `--print-all-ticks`：人类可读模式下打印全部 `0..=500` 拍摘要。
 
-- 仅启用 `enhanced-determinism` 与 `serde-serialize`，**不得**启用 `parallel`、`simd-stable` 或 `simd-nightly`。
-- 若 Debug 通过但 Release 下 Mac arm64 与 NAS x86_64 出现末位漂移，记录首个分叉拍号并检查目标架构是否启用了隐式 FMA 指令差异（对比 `Debug` 与 `Release` 输出）。
-- 测试完成后清理临时生成的独立 `crates/physics/spikes/rapier-eval/Cargo.lock` 与 `/tmp/*.csv`（若不纳入版本控制）。
+---
 
-### 5. 采用决策门槛（Adoption Decision Gate）
+## 版本锁定说明（`rapier2d 0.23.1`）
 
-| 决策维度 | 路线 A：作为独立可选包 `simivo-rigidbody`（或可选 feature）引入 Rapier | 路线 B：保留纯 Rust `simivo-physics` + 自研轻量确定性刚体求解器 |
+- 锁定 `rapier2d = "0.23.1"`，仅启用 `features = ["enhanced-determinism", "serde-serialize"]`，配合 `serde = "1"`（`derive`）与 `serde_json = "1"`，**严禁**启用 `parallel`、`simd-stable` 或 `simd-nightly`。
+- 相较 `0.22.0`，`0.23.1` 保留了稳定的 0.22/0.23 `PhysicsPipeline::step` 接口并修复了 `SAPLayer.regions` 在 `serde_json` 下因非字符串键导致的序列化报错（改为 `serialize_to_vec_tuple` / `deserialize_from_vec_tuple`）。
+- 如后续需另行对比最新版 `rapier2d 0.36.x`（`BroadPhaseBvh`、`glamx 0.3`、移除 `query_pipeline` 参数），须另开独立评估，不改动本小试基线。
+
+---
+
+## E 与 V 的 R8 双架构实测命令（Mac arm64 ↔ NAS x86_64）
+
+以下全部命令均针对独立清单 `crates/physics/spikes/rapier-eval/Cargo.toml` 执行。**操作前后务必确认 Simivo 根目录 `Cargo.lock` 保持完全未改动。**
+
+### 1. 在首台机器（例如 Mac arm64）运行静态检查、单测与双种子采集
+
+```sh
+# 0. 先确认根 Cargo.lock 干净
+git status -sb Cargo.lock
+
+# 1. Clippy（-D warnings）与 Release 单测（覆盖双种子 1380930894/1、双切点 120/250、双场景 500 拍）
+cargo clippy --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --all-targets --no-deps -- -D warnings
+cargo test --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --release
+
+# 2. 采集标准种子（1380930894 / 0x524F554E）与备用种子（1）的摘要 CSV、11 列逐刚体 CSV 与 JSON 审计摘要
+mkdir -p /tmp/r8-rapier-mac-arm64
+for SEED in 1380930894 1; do
+  cargo run --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --release -- \
+    --seed "$SEED" \
+    --scenario all \
+    --dump-trace "/tmp/r8-rapier-mac-arm64/summary-seed-${SEED}.csv" \
+    --dump-body-trace "/tmp/r8-rapier-mac-arm64/bodies-all-seed-${SEED}.csv" \
+    --json-summary > "/tmp/r8-rapier-mac-arm64/audit-seed-${SEED}.json"
+
+  # 如 V 需要按单场景分文件核对 11 列逐刚体 CSV，可分别导出：
+  for SCENARIO in stacked-boxes-impulse ramp-corridor-debris; do
+    cargo run --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --release -- \
+      --seed "$SEED" \
+      --scenario "$SCENARIO" \
+      --dump-body-trace "/tmp/r8-rapier-mac-arm64/bodies-${SCENARIO}-seed-${SEED}.csv" \
+      --json-summary > "/tmp/r8-rapier-mac-arm64/audit-${SCENARIO}-seed-${SEED}.json"
+  done
+done
+
+# 3. 再次核实根 Cargo.lock 完全未改动
+git diff --stat Cargo.lock
+```
+
+### 2. 同步独立 `crates/physics/spikes/rapier-eval/Cargo.lock` 到 NAS x86_64 后锁定复跑
+
+```sh
+# 使用同一份 crates/physics/spikes/rapier-eval/Cargo.lock，加 --locked 保证依赖版本完全一致
+cargo test --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --locked --release
+
+mkdir -p /tmp/r8-rapier-nas-x86_64
+for SEED in 1380930894 1; do
+  cargo run --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --locked --release -- \
+    --seed "$SEED" \
+    --scenario all \
+    --dump-trace "/tmp/r8-rapier-nas-x86_64/summary-seed-${SEED}.csv" \
+    --dump-body-trace "/tmp/r8-rapier-nas-x86_64/bodies-all-seed-${SEED}.csv" \
+    --json-summary > "/tmp/r8-rapier-nas-x86_64/audit-seed-${SEED}.json"
+
+  for SCENARIO in stacked-boxes-impulse ramp-corridor-debris; do
+    cargo run --manifest-path crates/physics/spikes/rapier-eval/Cargo.toml --locked --release -- \
+      --seed "$SEED" \
+      --scenario "$SCENARIO" \
+      --dump-body-trace "/tmp/r8-rapier-nas-x86_64/bodies-${SCENARIO}-seed-${SEED}.csv" \
+      --json-summary > "/tmp/r8-rapier-nas-x86_64/audit-${SCENARIO}-seed-${SEED}.json"
+  done
+done
+
+git diff --stat Cargo.lock
+```
+
+### 3. 跨架构位级对拍与诚实记录
+
+将两台机器的 CSV 汇总到同一目录后逐文件比对（摘要 CSV 每个种子 `1,002` 行数据；逐刚体 CSV 场景 A `4,509` 行、场景 B `10,642` 行、合计 `15,151` 行数据）：
+
+```sh
+for SEED in 1380930894 1; do
+  diff -u "/tmp/r8-rapier-mac-arm64/summary-seed-${SEED}.csv" \
+          "/tmp/r8-rapier-nas-x86_64/summary-seed-${SEED}.csv"
+  diff -u "/tmp/r8-rapier-mac-arm64/bodies-all-seed-${SEED}.csv" \
+          "/tmp/r8-rapier-nas-x86_64/bodies-all-seed-${SEED}.csv"
+  sha256sum \
+    "/tmp/r8-rapier-mac-arm64/summary-seed-${SEED}.csv" \
+    "/tmp/r8-rapier-nas-x86_64/summary-seed-${SEED}.csv" \
+    "/tmp/r8-rapier-mac-arm64/bodies-all-seed-${SEED}.csv" \
+    "/tmp/r8-rapier-nas-x86_64/bodies-all-seed-${SEED}.csv"
+done
+```
+
+验收记录必须如实报告以下事实（无论结果是 `PASS` 还是 `FAIL`）：
+
+1. 两台机器各自的 `cargo test --release` 结论与 `audit-seed-*.json` 中的 `all_passed`、`snapshot_cuts[0..2]`（`cut_tick = 120, 250`）实测结果；
+2. 若任一机器或跨架构对拍出现失败，如实记录首个分叉拍号、首个分叉 `body_id`、差异字段（位置/速度/角度/休眠/接触数）以及 `Debug` 与 `Release` 的对照（排查隐式 FMA 指令或 `f32` 漂移）；
+3. 核验完成后，如独立生成的 `crates/physics/spikes/rapier-eval/Cargo.lock` 与 `/tmp/r8-rapier-*` 不入库，及时清理，同时再次确认根 `Cargo.lock` 零改动。
+
+---
+
+## 采用决策门槛（与 `simivo-physics` 对比）
+
+| 决策维度 | 保留外部 Rapier 作为独立可选后端 | 坚持主线内置纯 Rust `f64` `simivo-physics` |
 | --- | --- | --- |
-| 跨架构逐拍一致 | Mac arm64 与 NAS x86_64 在 Release 下全部 702 行 CSV 哈希 100% 位级一致（0 分叉） | 若 Rapier 在 Release 下跨架构存在无法稳定约束的 FMA/浮点分叉，则淘汰路线 A |
-| 快照续跑一致 | 场景 A/B 均在事件前/后快照点通过 `serde_json` 恢复且后续每拍位级一致 | 若存在未序列化内部状态导致恢复后分叉，则不纳入核心确定性模拟 |
-| 依赖与维护成本 | 可隔离在可选 crate 中，不增加 `simivo-core` / `simivo-spatial` / `simivo-physics` / `simivo-scenes` 依赖，且 `--frozen` 缓存增量可接受 | 若团队后续仅需 2D 推挤、弹性分离、简单冲量碰撞与运动学滑行（无需复杂堆叠、关节、多体与 CCD），优先保持零重依赖与统一 `f64` 坐标 |
-| 玩法验证门槛 | 按 Simivo 规则，必须能用同一套引擎刚体接口验证至少两种不同玩法场景，且不得绑死任何特定游戏 | 同左：无论选择哪条路线，公开接口先于实现，游戏层规则留在游戏仓 |
+| 跨架构位级一致 | Mac arm64 与 NAS x86_64 在 Release 下双种子（`1380930894`、`1`）全部 11 列逐刚体 CSV 100% 字节一致（0 分叉） | 若 Rapier 在 Release 下出现任何跨架构浮点/FMA 分叉，则不得作为确定性主求解器 |
+| 双切点快照恢复 | `tick = 120` 与 `tick = 250` 经 `serde_json` 恢复至全新 `PhysicsPipeline` 后至 `tick = 500` 摘要与逐刚体状态全部 0 分叉 | 若 Rapier 出现未序列化内部状态导致恢复后接触数、休眠或位姿分叉，则不纳入单机确定性存档路径 |
+| 依赖、精度与安全边界 | 须接受 `Apache-2.0` 单许可、外部 `unsafe` 边界、`f32` 精度（或切换 `rapier2d-f64`）与双数学栈，且必须隔离在可选 crate/feature 下 | 零外部物理/数学/libm 依赖、纯 `f64`、`#![forbid(unsafe_code)]`、纯 `MIT OR Apache-2.0`、零容差确定性与完整单机 `PhysicsSnapshot` 闭环 |
+| 双玩法验证门槛 | 无论路线如何，Simivo 公开刚体接口均须通过至少两种不同玩法场景验收，游戏层规则留在游戏仓 | 同左 |
