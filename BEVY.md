@@ -20,14 +20,26 @@ The embedded tree includes the Bevy 0.20.0-dev umbrella crate, 67 direct crate d
 - Retained `src/`, `crates/`, `constants/`, `docs/cargo_features.md`, README, licenses, and formatting configs. Excluded three `compile_fail` directories, `bevy_ecs/fuzz`, and `bevy_color/crates/gen_tests`; kept examples declared by individual engine crates. For links in the upstream README pointing to omitted files, refer to the imported snapshot.
 - Trimmed dev-dependencies, root examples, tooling, and release metadata from the [Bevy workspace manifest](vendor/bevy/Cargo.toml), and disabled publishing on the umbrella crate. Preserved runtime features and upstream lint rules. Added an empty event config for the optional WebAssembly CI test plugin.
 - Repointed the optional tangent dependency of [bevy_mesh](vendor/bevy/crates/bevy_mesh/Cargo.toml) to the vendored [bevy_mikktspace](vendor/bevy/third_party/bevy_mikktspace), keeping the library, cube example, original attribution, and license while removing standalone test and benchmark dependencies.
-- Simivo's own [workspace manifest](Cargo.toml) references nine Bevy crates via relative paths. General third-party dependencies (such as `wgpu`, `glam`, and `rayon`) are still resolved from crates.io and require internet access when not already cached.
+- Simivo's own [workspace manifest](Cargo.toml) selects Bevy crates via relative paths under `vendor/bevy/crates`. General third-party dependencies (such as `wgpu`, `glam`, and `rayon`) are still resolved from crates.io and require internet access when not already cached.
 
 ## Host Integration
 
 If you need terrain but do not own a Bevy app, use [PlanetRuntime](docs/ADAPTER.md)
 through `simivo::prelude`. It owns the ECS, asset storage and streaming plugin internally.
 
-If you need direct access to the underlying engine, import `app`, `ecs`, `asset`, `math`, `mesh`, `camera`, and `transform` directly from `simivo::bevy`. Enabling the `render` feature also exposes `light`, `render`, and the graphics helpers. See the [single-dependency example](examples/embedded.rs).
+For direct ECS access, `simivo::bevy` re-exports `app`, `asset`, `camera`, `ecs`,
+`math`, `mesh`, `reflect`, `scene`, `state`, `transform` and `world_serialization`.
+The `render` feature adds `light`, `render` and graphics helpers.
+See the [single-dependency example](examples/embedded.rs).
+
+| Host task | Adapter | What remains with the host |
+| --- | --- | --- |
+| Switch scenes and persist reflected state | [`SimivoScenePlugin`, `snapshot_bevy_world` and `restore_bevy_world`](crates/bevy/src/scene_save.rs) | Register reflected types and define the schema and rules version. Add `AssetPlugin` first if the scene plugin should install `WorldSerializationPlugin`. A Bevy world snapshot is not a dump of the entire process. |
+| Load animation and WAV assets | [`SimivoMediaPlugin`](crates/bevy/src/media.rs) | Drive media steps and choose an audio output backend. Loading a WAV does not play it. |
+| Stream terrain | [`PlanetLodPlugin`](crates/bevy/src/lib.rs) | Supply the view and materials. See the setup below. |
+
+`simivo::scene`, `simivo::save` and `simivo::media` are separate from these
+bridges. They remain available with `default-features = false`.
 
 When your host needs Bevy derive macros, the full `bevy` umbrella crate, or additional components, declare both dependencies from the same Simivo repository. Below is a minimal headless configuration:
 
@@ -48,7 +60,7 @@ When pinning a commit, both entries must specify the exact same `rev`. When usin
 
 ## Updating and Verification
 
-Before updating the embedded source, review upstream commits, the four local adjustments above, and the provenance of any newly added assets; verify that no external Bevy dependency paths were introduced; then synchronize the vendored sources and manifests. Do not merge Bevy's Git history directly into the Simivo repository root.
+Before updating the embedded source, review upstream commits, the local adjustments above, and the provenance of any newly added assets; verify that no external Bevy dependency paths were introduced; then synchronize the vendored sources and manifests. Do not merge Bevy's Git history directly into the Simivo repository root.
 
 ```sh
 cargo fetch --locked

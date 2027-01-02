@@ -1,6 +1,8 @@
 # Simivo Playground · Mac
 
-在同一个 Mac 窗口观察城市交通、双阵营会战、指令沙盒和疏散救援。原生应用使用 AppKit、Metal 与 AVAudioEngine；随包的 Rust 进程直接调用 `simivo-scenes` 与 `simivo-media`，不读取预录轨迹。两个进程之间只有本地管道，关窗后不保留服务。正式入口为“应用程序”中的 Simivo Playground；历史测试包仅作回退留存。新版按当前用户互斥，关闭窗口退出应用后再启动验收。
+Playground 是 Simivo 的 Mac 示例应用。Rust 子进程运行[城市、会战、沙盒与疏散救援](../../docs/SCENES.md)，通过本地管道向 AppKit 与 Metal 客户端传送实时快照。关窗退出后不保留后台服务。
+
+本文描述当前源码。已有安装包不会随 Git 更新；可在应用包内 `Contents/Info.plist` 的 `SimivoSource` 字段核对构建提交。运行另一份构建或开始验收前，先退出当前用户已打开的 Playground。
 
 ## 操作
 
@@ -21,7 +23,7 @@
 
 ## 从源码打包
 
-需要含 `crates/scenes`、`crates/playground` 和相应锁文件的同一候选检出，Apple Silicon、macOS 14 以上、Xcode 与 Metal 工具链、Rust 1.101。目录必须尚不存在：
+需要 Apple Silicon、macOS 14 或更高版本、Xcode 与 Metal 工具链、Rust 1.101 或更高版本。在同一份源码的仓库根目录执行；输出目录 `target/playground/arm64` 必须尚不存在：
 
 ```sh
 mkdir -p target/playground
@@ -61,8 +63,9 @@ python3 crates/playground/tests/audit.py target/playground/battle
 
 ## 媒体、动画与音频反馈验证
 
-- **双场景共用同一公开接口**：`evacuation`（疏散救援：救援脉冲、余震警报与同类提示去重抑制）与 `battle`（双阵营会战：命中脉冲、多路交火去重与语音上限抢占）均经由同一套 `simivo-media` 公开 API 驱动资产、动画与音频排程，不写死特定玩法分支。
+- **双场景共用同一公开接口**：`evacuation`（疏散救援：救援脉冲、余震警报与同类提示去重抑制）与 `battle`（双阵营会战：命中脉冲、多路交火去重与语音上限抢占）使用同一套 [`simivo-media`](../media/README.md) 接口。哪些事件触发哪种反馈由场景决定。
 - **向后兼容协议**：`wire = 2` 快照 JSON 头新增可选字段 `"media"`；旧快照或不含 `"media"` 字段的响应仍可正常解码与渲染，不破坏 `wire = 1` 或既有相机、运动与稳态审计。
 - **四层音频真实性**：宿主按层分别上报事件触发数（`eventTriggered`）、排程音轨数（`scheduledVoice`）、合成 PCM 帧数（`renderedPcmFrames`）与设备输出音轨数（`deviceOutputVoices`），禁止以排程或空后端伪装真实发声。
-- **原生播放与无设备降级**：交互模式、`--smoke` 与 `--exercise` 在独立后台队列初始化 `AVAudioEngine`，按固定 6 路 `AVAudioPlayerNode` 与缓存单声道波形播放实时提示音，仅调节应用内混音音量，绝不改动 macOS 系统音量；切场或重置立即停止旧世代残留音轨。无输出设备或引擎启动失败时自动无崩溃降级为 `no-audio-device`；`--benchmark` 与 `--motion` 稳态模式自动跳过硬件音频（`benchmark-bypass`），保证测量无音频开销且 `events.jsonl` 不混入交互事件。
+- **播放路径**：Rust 端负责媒体事件和排程；[Swift 客户端](mac/MediaAudio.swift)根据管道传来的提示事件合成 44.1 kHz 波形并播放，不直接播放 Rust 离线混音产生的 PCM。设备输出计数反映客户端播放路径，不代表人工听感验证。
+- **原生播放与无设备降级**：交互模式、`--smoke` 与 `--exercise` 在独立后台队列初始化 `AVAudioEngine`，按固定 6 路 `AVAudioPlayerNode` 与缓存单声道波形播放实时提示音，仅调节应用内混音音量，绝不改动 macOS 系统音量；切场或重置立即停止旧世代残留音轨。无输出设备或引擎启动失败时自动无崩溃降级为 `no-audio-device`；`--benchmark` 与 `--motion` 稳态模式自动跳过硬件音频（`benchmark-bypass`），不启动设备播放。该标记不表示所有媒体处理开销为零。
 - **可观测界面与审计产物**：右侧栏实时展示已加载资产、活跃动画、活跃音轨、脉冲 / 警报强度条以及音频设备状态（`硬件就绪` / `已静音` / `无设备降级` / `基准跳过`）。自动化结束写入的 `result.json` 包含 `mediaAudio` 字段，同时汇总宿主侧 `host` 媒体统计与客户端 `AVAudioEngine` 实际输出计数（`clientDeviceAvailable`、`clientEngineRunning`、`clientDegradedNoDevice`、`clientCuesReceived`、`clientDeviceOutputVoices`、`clientMutedSkips`、`clientMuted`、`clientReason`）；`--smoke` / `--exercise` 的 `events.jsonl` 另记录非交互事件 `media-audio` 以便逐批对账。

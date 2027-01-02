@@ -1,14 +1,20 @@
 # `simivo-ai` — Generic Deterministic AI Framework (API v1)
 
-Pure-standard-library, zero-`unsafe`, host-driven AI modules for Simivo.
-No wall-clock access, no nondeterministic hash iteration, and no game-specific
-types (no units, economies, factions, resources, or maps).
+Use `simivo::ai` for host-driven perception, memory and decisions. The host
+defines the actions and supplies the simulation tick and epoch. The crate does
+not prescribe a unit roster, economy or map.
+
+The [default build](Cargo.toml) uses only the standard library. The optional
+`serde` feature adds serialization for supported types; `simivo-scenes`
+enables it. To see how the same interfaces support different policies, compare
+[stealth patrol](examples/stealth_patrol.rs) with
+[expedition dispatch](examples/expedition_dispatch.rs).
 
 ## Contract (`API_VERSION = 1`)
 
 - **Crate**: `simivo-ai` (`crates/ai`, edition 2024, `rust-version = "1.101"`, `[lints] workspace = true`)
 - **Clock & Epoch Semantics**:
-  - Host supplies monotonic `(epoch: Epoch, tick: SimTick)` on every update.
+  - Pass `(epoch: Epoch, tick: SimTick)` on each update. During normal play, advance ticks within the same epoch.
   - **Stale epoch** (`epoch < active_epoch`): rejected with `Err(AiError::StaleEpoch)` (or `ClockAction::StaleEpoch`) without mutating state.
   - **Epoch advance** (`epoch > active_epoch`) or **tick rewind** (`tick < last_tick`): resets transient state completely (memory, blackboard, event queue, FSM state/history, BT active nodes and cooldowns).
   - **`ScopedHandle<T>`**: binds any live target ID to its `epoch`; `resolve(current_epoch)` rejects handles from older generations.

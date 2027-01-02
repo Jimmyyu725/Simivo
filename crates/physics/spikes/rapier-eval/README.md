@@ -1,18 +1,12 @@
 # Simivo Rapier 2D 独立评估小试（`simivo-rapier-eval`）
 
-本目录是 Simivo 第 8 轮刚体物理路线评审中的**独立评估小试（spike）**，已对齐 R8 统一的跨架构确定性与快照恢复验收契约，用于由集成验证（E）与独立审计（V）在 Mac arm64 与 NAS x86_64 上直接执行实测对拍，再决定是否将 `rapier2d` 保留为独立可选后端，或彻底采用 Simivo 自研纯 Rust `f64` 刚体求解器。
+**结论：未采用。** 主工作区使用 [`simivo-physics` 内置二维求解器](../../README.md)。这里保留第八轮对 `rapier2d 0.23.1` 的独立评估，不是可开启的引擎后端，也不是常规构建步骤。
 
-> **诚实审计原则**：本小试**绝不预先假设** `rapier2d 0.23.1` 一定能通过跨架构位级一致（Mac arm64 ↔ NAS x86_64）或双切点 JSON 快照续跑校验。E 与 V 须按实际运行结果如实记录 `PASS` / `FAIL`、首个分叉拍号与 `diff -u` 证据。
+本次评估在隔离副本中将向量宏改为 `Vector::new` 后才完成编译。Release 测试 5 项通过、2 项失败；两个示例的 JSON 快照恢复均遇到 `invalid type: null, expected f32`。因此没有得到通过双切点恢复与跨架构比对的证据。以下内容记录当时的实验设计和命令，不表示原样运行会通过，也不对其他版本作结论。
 
----
+## 依赖隔离
 
-## 为什么必须完全隔离在 Simivo 根工作区与根 `Cargo.lock` 之外
-
-1. **严禁改动根 `Cargo.lock`**：Simivo 根 `Cargo.toml` 显式设置了 `exclude = ["vendor/bevy", "crates/physics/spikes/rapier-eval"]`，且本目录的 `Cargo.toml` 带有独立空 `[workspace]` 表。无论从主仓目录通过 `--manifest-path` 执行还是进入本目录执行，都只会读写本目录自己的独立 `Cargo.lock`，**不得**修改 Simivo 根目录的 `Cargo.toml` 或 `Cargo.lock`。
-2. **保护主仓 `--frozen` 与轻量依赖边界**：`tools/round.py final` 全程以 `--frozen` 离线锁死构建，且要求 `simivo-core` / `simivo-spatial` 保持零外部依赖、`simivo-physics` 仅保留工作区共享的 `serde` 序列化接口、`simivo-scenes` 依赖树不引入重型物理或图形依赖。
-3. **集中编译节奏**：子任务只交付源码、单测与静态审计清单，不在工作树中自行跑 `cargo`；编译、clippy、单测与双架构实测均由 E 在集中环境统一调度执行。
-
----
+根 [Cargo.toml](../../../../Cargo.toml) 排除了此目录。实验使用[独立工作区](Cargo.toml)和自己的锁文件，`rapier2d` 不在主工作区的依赖中。
 
 ## 与 Simivo 内置纯 Rust `f64` 刚体求解器（`simivo-physics`）的定位对照
 
@@ -77,7 +71,7 @@ simivo-rapier-eval [--seed <U64>] [--scenario <ID>] [--dump-trace <PATH>]
 
 ---
 
-## E 与 V 的 R8 双架构实测命令（Mac arm64 ↔ NAS x86_64）
+## 原评估流程（仅供复查，非主工作区验收命令）
 
 以下全部命令均针对独立清单 `crates/physics/spikes/rapier-eval/Cargo.toml` 执行。**操作前后务必确认 Simivo 根目录 `Cargo.lock` 保持完全未改动。**
 
@@ -168,7 +162,7 @@ done
 
 ---
 
-## 采用决策门槛（与 `simivo-physics` 对比）
+## 原评估门槛（非通过记录）
 
 | 决策维度 | 保留外部 Rapier 作为独立可选后端 | 坚持主线内置纯 Rust `f64` `simivo-physics` |
 | --- | --- | --- |

@@ -2,7 +2,7 @@
 
 # Simivo Engine
 
-**Fixed-step simulation, orbital mechanics and planetary terrain in Rust. Bevy is optional.**
+**A fixed-step simulation engine in Rust, from crowd navigation to planetary orbits.**
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust: 1.101+](https://img.shields.io/badge/rust-1.101%2B-orange.svg)](Cargo.toml)
@@ -12,17 +12,29 @@
 
 </div>
 
-[Architecture](docs/ARCHITECTURE.md) · [Native API](docs/NATIVE.md) · [Planet runtime](docs/ADAPTER.md) · [Scale benchmarks](docs/SCALE.md)
+[Architecture](docs/ARCHITECTURE.md) · [Native API](docs/NATIVE.md) · [Planet runtime](docs/ADAPTER.md) · [Scale benchmarks](docs/SCALE.md) · [Scene guide](docs/SCENES.md) · [Progress (中文)](simivo-progress.md)
 
----
+Simivo provides navigation, 2D physics, AI, scene management and single-player saves. Your application owns the world and its rules. Pass the scheduler elapsed time or an exact tick count. The same simulation can run in a test, a replay or a live window without tying its clock to the display.
 
-## Overview
+The [`simivo-scenes` examples](docs/SCENES.md) model city traffic, a battle, a command sandbox and an evacuation. Each advances in 20 ms ticks. The [Mac Playground](crates/playground/README.md) draws them at the display’s own pace. Neither package is required by `simivo`.
 
-Simivo is a modular Rust library for double-precision (`f64`) orbital mechanics, camera-relative large-world projection, and cubed-sphere planetary terrain streaming, paired with an optional Bevy integration layer.
+## Quick Start
 
-- **Precision at planetary scale** — orbits propagate in `f64` (SI units) and rebase against a local origin before converting to `f32` for rendering.
-- **Standalone or Bevy-integrated** — run core simulation crates without a window or GPU, or plug directly into Bevy ECS and assets.
-- **Self-contained repository** — Bevy 0.20.0-dev and `bevy_mikktspace` are embedded directly in `vendor/bevy` (no Git submodules or external Bevy forks). Examples use procedural math only.
+With Rust 1.101 or later, try these windowless examples: route a crowd to safety, push obstacles with rigid bodies, or compute an orbital transfer.
+
+```sh
+git clone https://github.com/Jimmyyu725/Simivo.git
+cd Simivo
+cargo run --locked -p simivo-navigation --example evacuation
+cargo run --locked -p simivo-physics --example rescue_push
+cargo run --locked --no-default-features --example native
+```
+
+[`stealth_patrol`](crates/ai/examples/stealth_patrol.rs) · [`evacuation_feedback`](crates/media/examples/evacuation_feedback.rs) · [`headless`](crates/bevy/examples/headless.rs) · [`flyby`](crates/bevy/examples/flyby.rs)
+
+## Engine modules
+
+[`navigation`](docs/NAVIGATION_API.md) · [`physics`](crates/physics/README.md) · [`ai`](crates/ai/README.md) · [`scene + save`](docs/SCENE_SAVE_API.md) · [`media`](crates/media/README.md)
 
 | Crate | Purpose |
 | --- | --- |
@@ -30,21 +42,24 @@ Simivo is a modular Rust library for double-precision (`f64`) orbital mechanics,
 | [simivo-core](crates/core/src/lib.rs) | Fixed ticks, ordered modules, bounded catch-up and manual stepping |
 | [simivo-spatial](crates/spatial/src/lib.rs) | Integer radius queries and shared-destination road routing |
 | [simivo-traffic](crates/traffic/src/lib.rs) | Fixed-step traffic on closed single-lane roads |
+| [simivo-navigation](crates/navigation/src/lib.rs) | Grid paths, flow fields and crowd avoidance |
+| [simivo-physics](crates/physics/src/lib.rs) | 2D collision queries, rigid bodies and snapshots |
+| [simivo-ai](crates/ai/src/lib.rs) | Perception, memory, state machines and behavior trees |
+| [simivo-scene](crates/scene/src/lib.rs) | Scene transitions and generation-scoped handles |
+| [simivo-save](crates/save/src/lib.rs) | Versioned single-player saves, migrations and entity remapping |
+| [simivo-media](crates/media/src/lib.rs) | Asset loading, animation blending and software audio mixing |
 | [simivo-orbit](crates/orbit/src/lib.rs) | Two-body orbits, Lambert transfers, encounter & SOI entry solvers, burn axes |
 | [simivo-camera](crates/camera/src/lib.rs) | Camera-relative coordinates, projection, frustum clipping, and picking |
 | [simivo-planet](crates/planet/src/lib.rs) | Cubed-sphere quadtree LOD, async mesh streaming, and `Relief` surface sampling |
-| [simivo-bevy](crates/bevy/src/lib.rs) | Bevy ECS/asset integration (`PlanetLodPlugin`), render graph (`RenderHost`), and shared GPU helpers |
+| [simivo-bevy](crates/bevy/src/lib.rs) | Bevy ECS, terrain, scene snapshots and media loaders |
 | [simivo-gpu](crates/gpu/src/lib.rs) | Headless `wgpu` device, RGBA8 pixel readback, and pausable GPU pass timings |
 
 ## Installation
 
-Requires **Rust 1.101.0+** and [Bevy's platform dependencies](https://bevy.org/learn/quick-start/getting-started/setup/) when using the `bevy` or `render` features. Simivo crates set `publish = false` and are installed via Git.
-
-### Add to `Cargo.toml`
+Add Simivo to `Cargo.toml` from Git, not crates.io. The default `bevy` feature uses the embedded sources in [vendor/bevy](BEVY.md). Disable it to keep all simulation modules without Bevy or `wgpu`. Choose one dependency line:
 
 ```toml
 [dependencies]
-# Default: core, orbit, camera, planet + embedded Bevy integration (`bevy` feature)
 simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 # Simulation only (no Bevy or wgpu):
@@ -56,9 +71,13 @@ simivo = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 
 | Feature | Default | Enables |
 | --- | --- | --- |
-| `bevy` | Yes | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin` + embedded Bevy runtime re-exports) |
+| `bevy` | Yes | `simivo::runtime::PlanetRuntime` + `simivo::bevy` (`PlanetLodPlugin`, `SimivoScenePlugin`, `SimivoMediaPlugin` + embedded Bevy runtime re-exports) |
 | `gpu` | No | `simivo::gpu` (headless `wgpu` readback and GPU pass `Clock`) |
 | `render` | No | `bevy` + `gpu` + [render graph adapter](crates/bevy/src/graph.rs) (`RenderHost`) and [shared-device helpers](crates/bevy/src/gpu.rs) |
+
+> If your app also depends on `bevy` directly, point both `simivo` and `bevy` to this repository (with the same `rev`). See the [Embedded Bevy Guide](BEVY.md) for host setup, plugin integration, and third-party notices.
+
+A 25 ms update runs two 10 ms ticks and carries 5 ms into the next update.
 
 ```rust
 use simivo::prelude::{Schedule, Tick};
@@ -73,36 +92,19 @@ fn main() {
 }
 ```
 
-> If your app also depends on `bevy` directly, point both `simivo` and `bevy` to this repository (with the same `rev`). See the [Embedded Bevy Guide](BEVY.md) for host setup, plugin integration, and third-party notices.
-
-### Quick Start
-
-Try three examples without a window: a native mission without Bevy, a terrain descent using `PlanetRuntime`, and a flyby using the plugin directly.
-
-```sh
-git clone https://github.com/Jimmyyu725/Simivo.git
-cd Simivo
-cargo run --locked --no-default-features --example native
-cargo run --locked -p simivo-bevy --example headless
-cargo run --locked -p simivo-bevy --example flyby
-```
-
-Other examples: [`embedded`](examples/embedded.rs) (`cargo run --locked --example embedded`) and [`speed`](crates/orbit/examples/speed.rs) (`cargo run --locked --release -p simivo-orbit --example speed`).
-
-To run workspace checks and tests:
+## Verification
 
 ```sh
 python3 tools/check_docs.py
-cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
-cargo test --locked --workspace --all-targets --all-features
-cargo test --locked --workspace --all-features --doc
+python3 tools/round.py check simivo --no-default-features
 ```
+
+For the full test suite and release builds, prepare a GPU worker with Python 3.11+ and run `cargo fetch --locked` followed by `python3 tools/round.py final`.
 
 GPU-backed tests (`readback`, `device`, `graph`) and embedded Bevy verification are documented in [BEVY.md](BEVY.md#updating-and-verification).
 
 ## License & Provenance
 
-Originated from the open-source [Farlamp Engine](https://github.com/Jimmyyu725/bevy/tree/32fe022b3ab28bb0a70c87ae51c6d1cd21e7d001/farlamp) and maintained as a standalone engine workspace (engine, examples, and tests only—no game or game assets).
+Simivo grew out of [Farlamp Engine](https://github.com/Jimmyyu725/bevy/tree/32fe022b3ab28bb0a70c87ae51c6d1cd21e7d001/farlamp). This independent workspace includes the libraries, example hosts, benchmarks and tests.
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option. Embedded Bevy and third-party components follow their [respective licenses](BEVY.md#licenses-and-attributions).

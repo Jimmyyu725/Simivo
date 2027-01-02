@@ -1,25 +1,29 @@
 # Simivo Native API
 
-Simivo exposes a unified, single-dependency native API through the root `simivo` crate so
-application code can perform two-body orbital mechanics, large-world camera projection, picking,
-and floating-origin rebasing without importing `glam` or Bevy crates directly.
+Start with the [module map](#module-map) for the public paths exposed by the
+[`simivo` crate](../src/lib.rs). The worked examples below focus on orbits,
+camera projection, picking and floating origins. For a fixed-step example,
+see [composing a simulation](ARCHITECTURE.md#compose-a-simulation).
 
 ## Goals and Scope
 
-- **Single dependency**: importing `simivo::prelude::*` (or `simivo::math`, `simivo::orbit`,
-  `simivo::camera`) provides all vector/matrix math, orbital, and camera types.
+- **Single dependency**: `simivo::prelude::*` imports a selection of common
+  types, not every API. Use `simivo::physics`, `simivo::ai` and `simivo::media`
+  directly. The [prelude](../src/prelude.rs) uses `glam` vectors; the 2D
+  physics module has its own `Vec2`.
+
 - **No duplicated solvers**: high-level types validate inputs and compose existing algorithms from
   `simivo-orbit` (`Conic`, `BurnAxes`, `lambert`, `escape_velocity`, `first_entry`,
   `find_encounter`) and `simivo-camera` (`Camera`, `Lens`, `View`).
-- **Feature-flag neutral**: works identically with `default-features = false` (no Bevy or wgpu)
-  and with `bevy`, `gpu`, or `render` enabled.
-- **Backward compatible**: all original exports (`simivo::orbit`, `simivo::camera`,
-  `simivo::planet`, `simivo::bevy`, `simivo::gpu`) and their types remain intact.
+- **Feature flags**: orbit and camera calculations do not need Bevy or `wgpu`.
+  `bevy` (default) adds the planet runtime and Bevy adapters. `gpu` adds the
+  GPU API. `render` enables both and the render graph.
+
 - **Scheduling**: [fixed-step modules](ARCHITECTURE.md) live in `simivo::core` and are
   re-exported in the prelude. If you also import the Bevy prelude, use
   `use simivo::core::Schedule as SimulationSchedule;` to distinguish the two schedules.
 
-## Coordinate and Precision Conventions
+## Orbit and Camera Conventions
 
 - **Inertial frame**: right-handed Cartesian coordinates with north along `+Z`.
 - **Units**: SI throughout — metres (`m`), seconds (`s`), metres per second (`m/s`), and
@@ -34,14 +38,20 @@ and floating-origin rebasing without importing `glam` or Bevy crates directly.
 
 | Module | Contents |
 | --- | --- |
-| `simivo::prelude` | Curated single-import surface for math, high-level orbit/camera types, terrain descriptors, and the optional planet runtime |
+| `simivo::prelude` | Selected scheduling, spatial, navigation, traffic, scene, save, math, orbit, camera and terrain types; planet runtime with `bevy` |
 | `simivo::core` | Standard-library-only scheduler: `Schedule`, `Module`, `Tick`, `ScheduleError`, `AdvanceReport` |
+| `simivo::spatial`, `simivo::traffic` | [Point and route queries, single-lane traffic](SCALE.md) |
+| `simivo::navigation` | [Grid paths, flow fields and local avoidance](NAVIGATION_API.md) |
+| `simivo::physics` | [`CollisionWorld` for queries, `PhysicsWorld` for rigid-body simulation](../crates/physics/README.md) |
+| `simivo::ai` | [Perception, memory, events, decisions, state machines and behavior trees](../crates/ai/README.md) |
+| `simivo::scene`, `simivo::save` | [Scene transitions, scoped handles, versioned saves and migrations](SCENE_SAVE_API.md) |
+| `simivo::media` | [Assets, animation and audio mixing](../crates/media/README.md) |
 | `simivo::math` | Stable `glam` vector/matrix/quaternion re-exports (`DVec3`, `Vec3`, `Mat4`, `DQuat`, etc.), `rebase`, and `FloatingOrigin` |
 | `simivo::orbit` | All low-level `simivo-orbit` items plus validated `Orbit`, `OrbitState`, `Maneuver`, `Transfer`, `EscapeTrajectory`, `OrbitError` |
 | `simivo::camera` | All low-level `simivo-camera` items plus validated `CameraRig`, `CameraFrame`, `ProjectedPoint`, `WorldRay`, `CameraError` |
 | `simivo::planet` | Cubed-sphere terrain streaming (`Globe`, `Relief`, `Skin`, `Stone`, `cube`, `tree`, `folds`, `noise`) |
 | `simivo::runtime` | [Headless planet streaming](ADAPTER.md) via `PlanetRuntime` and `CameraFrame` (default features) |
-| `simivo::bevy` | Optional (`feature = "bevy"`) Bevy ECS integration (`PlanetLodPlugin`, `PlanetView`, `LodStats`) |
+| `simivo::bevy` | Optional (`feature = "bevy"`) [Bevy integration](../BEVY.md#host-integration): `PlanetLodPlugin`, `SimivoScenePlugin`, `SimivoMediaPlugin` |
 | `simivo::gpu` | Optional (`feature = "gpu"`) headless wgpu device, RGBA8 readback, and GPU pass `Clock` |
 
 ## Quick Start

@@ -1,13 +1,17 @@
 # Shared scenes
 
-`simivo-scenes` is the fixed-step integration layer used by the interactive
-host and the headless player. The sources of truth are the City, Battle and
-Sandbox libraries, not an approximation in a UI adapter. The benchmark entry
-points keep their separate CSV and rendering responsibilities.
+[`simivo-scenes`](../crates/scenes/src/lib.rs) runs four fixed-step worlds:
+[City](CITY.md), [Battle](BATTLE.md), [Sandbox](SANDBOX.md) and
+[Evacuation](../crates/scenes/src/evacuation.rs). Both the [Mac Playground](../crates/playground/README.md)
+and the headless tools use this crate. It is separate from `simivo::scene`,
+the [generic scene lifecycle API](SCENE_SAVE_API.md).
+
+To use the examples below from another project, depend on `simivo-scenes`
+directly. The root `simivo` crate does not re-export the example worlds.
 
 ```toml
 [dependencies]
-simivo-scenes = { path = "../scenes" }
+simivo-scenes = { git = "https://github.com/Jimmyyu725/Simivo.git" }
 ```
 
 ```rust
@@ -56,20 +60,29 @@ slot is not the same unit. Only living team-A actors can be selected in battle.
   recent step. Consume transient hits after each step when accelerating.
 - Sandbox: 1 to 1,000,000 slots on a [0,2048) map. Selection, orders and the
   plaza bottleneck work without opening a window.
+- Evacuation: 4–10,000 civilians and 2–2,000 rescuers. Rescuers occupy the
+  first slots. Dispatch them with `Move`; `Jam` toggles the aftershock.
+  `Attack` is rejected. `evacuation_field()` exposes the 128 × 128 grid in
+  row-major order and is empty outside this scenario.
 
-Snapshots are borrowed slices. Do not treat their Rust layout as a wire format.
-`queues()` contains the 10,000 post-transfer city FIFO lengths; their sum is the
-vehicle count. `queued` instead counts denied departures in City, and actual
-waiting vehicles in Sandbox. `moving` means non-arriving departures for City,
-position changes for Sandbox or moved units for Battle. `arrived` is meaningful
-only for City. `engaged` uses the pre-damage definition in [Battle](BATTLE.md).
-The committed state digest starts at zero. Selection, commands and world
-generation are checked separately from the simulation digest.
+Snapshots are borrowed slices, not a wire format. Interpret the counters
+according to the active scenario:
+
+| Scenario | Meaning of the counters |
+| --- | --- |
+| City | `queues()` contains the 10,000 post-transfer FIFO lengths. Their sum is the vehicle count. `queued` counts denied departures, `moving` non-arriving departures and `arrived` arrivals. |
+| Battle | `moving` counts units that moved. `engaged` uses the [pre-damage definition](BATTLE.md). |
+| Sandbox | `queued` counts waiting vehicles and `moving` counts position changes. |
+| Evacuation | `queued` counts sheltering civilians, `moving` counts movers, `arrived` counts evacuated civilians and `engaged` holds the active and cleared debris counts. `jam` tracks the aftershock. |
+
+The committed digest starts at zero. Track selection, commands and world
+generation separately from the simulation digest.
 
 ## Snapshot v1
 
 `frame_stamp()` describes the last logical segment, not the duration of a
-render call. Scene IDs are City = 1, Battle = 2, Sandbox = 3. Simulation time
+render call. Scene IDs are City = 1, Battle = 2, Sandbox = 3 and Evacuation = 4.
+Simulation time
 starts at zero in each world and advances by 20,000,000 ns per tick. On a
 reset both endpoints are zero. Never interpolate across a world generation.
 A fast display may submit multiple draws between commits; count actual
@@ -108,7 +121,7 @@ cargo run --release --locked -p simivo-scenes --example clock_trace
 
 ## Recording and playback
 
-Use a fresh directory. Both processes below use CPU simulation only:
+Run from the workspace root with fresh output paths. The commands below assume the default `target` directory. Both processes use CPU simulation only:
 
 ```sh
 cargo build --locked --release -p simivo-scenes --bin simivo-replay
@@ -140,3 +153,32 @@ It rejects truncated, trailing and unknown data, stale generations, clock or
 length mismatches and divergent per-step results. The checksum is a corruption
 check, not a signature or a guarantee of origin. Replays are intended for
 trusted local files and the same engine version. They are not world saves.
+
+## Resume an evacuation
+
+A replay starts with initial conditions and executes commands. A save restores
+a snapshot at a particular tick. The [save probe](../crates/scenes/src/bin/simivo-save-probe.rs)
+demonstrates the latter for **Evacuation**, not all four worlds. It uses
+[`simivo-save`](SCENE_SAVE_API.md) and does not require a display or audio device.
+
+From the workspace root, use a fresh directory. This example saves at tick 120,
+during the aftershock, then loads that snapshot in a separate process.
+`--ticks` is the absolute target tick, not the number of additional steps.
+Use the same future inputs in both runs: the aftershock ends at tick 180
+only if you specify `--aftershock-end 180`.
+
+```sh
+out=$(mktemp -d)
+cargo run --locked -p simivo-scenes --bin simivo-save-probe -- run \
+  --ticks 560 --aftershock-at 90 --aftershock-end 180 \
+  --save-at 120 "$out/world.simsave" --out "$out/full.csv"
+cargo run --locked -p simivo-scenes --bin simivo-save-probe -- load-and-continue \
+  --save "$out/world.simsave" --ticks 560 --aftershock-at 90 --aftershock-end 180 \
+  --out "$out/resumed.csv"
+awk -F, 'NR == 1 || $1 >= 120' "$out/full.csv" > "$out/expected.csv"
+cmp "$out/expected.csv" "$out/resumed.csv"
+```
+
+The resumed CSV includes the saved tick. Expect 441 data rows (120–560),
+with all 48 civilians evacuated on the last row. A successful `cmp` is silent.
+To test a save before the aftershock, change both occurrences of `120` to `60`.

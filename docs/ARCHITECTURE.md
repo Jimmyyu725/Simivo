@@ -7,6 +7,10 @@ modules from a replay, a headless process or an interactive application.
 | --- | --- |
 | [simivo-core](../crates/core/src/lib.rs) | Orders modules and converts host-supplied durations to fixed ticks. Uses only the Rust standard library. |
 | [simivo-spatial](../crates/spatial/src/lib.rs), [simivo-traffic](../crates/traffic/src/lib.rs) | Immutable spatial and route snapshots, and deterministic single-lane traffic. Both use only the standard library. See [scale workloads](SCALE.md). |
+| [simivo-navigation](NAVIGATION_API.md), [simivo-physics](../crates/physics/README.md) | Plan routes, avoid obstacles, query collisions or step a 2D rigid-body world. Navigation uses spatial primitives, not the physics solver. |
+| [simivo-ai](../crates/ai/README.md) | Turn observations into memory, decisions and actions. The host supplies policies, time and world identity. |
+| [simivo-scene](../crates/scene/src/lib.rs), [simivo-save](SCENE_SAVE_API.md) | Manage scene lifetimes and scoped handles; encode, migrate and load a host-defined snapshot. |
+| [simivo-media](../crates/media/README.md) | Load assets, advance animation and mix audio without requiring a playback device. |
 | [simivo-orbit](../crates/orbit/src/lib.rs), [simivo-camera](../crates/camera/src/lib.rs), [simivo-planet](../crates/planet/src/lib.rs) | Provide domain operations. A host module can call them without a window, a GPU or a Bevy schedule. |
 | [simivo-bevy](../crates/bevy/src/lib.rs), [simivo-gpu](../crates/gpu/src/lib.rs) | Adapt data to the embedded ECS, assets and graphics devices. They do not own the simulation clock. |
 | [simivo](../src/lib.rs) | Provides the application entry point and selects optional integrations. |
@@ -16,9 +20,25 @@ scheduling can depend directly on `simivo-core`. The root package re-exports thi
 as `simivo::core` in every feature configuration. Existing code can also use the
 domain packages without adopting the scheduler.
 
-The [City v1 binary](CITY.md) is a workspace consumer of the engine, not
-a dependency of the engine. Its GPU and ECS requirements do not change the
-feature set of a simulation-only host.
+## Engine libraries and applications
+
+The root [manifest](../Cargo.toml) enables `bevy` by default. With default
+features off, the simulation modules above remain available without Bevy or
+`wgpu`. The `gpu` feature adds offscreen GPU helpers; `render` enables both
+adapters and the Bevy render graph. See [host integration](../BEVY.md#host-integration).
+
+The similarly named packages serve different purposes:
+
+- **`simivo-scene`** (singular) is the generic lifecycle API, exported as
+  `simivo::scene`. It does not define a map, a tick length or game rules.
+- **[`simivo-scenes`](SCENES.md)** (plural) is a separate consumer. It drives
+  City, Battle, Sandbox and Evacuation in 20 ms steps and includes command replay
+  and an evacuation save/load probe. The [Mac Playground](../crates/playground/README.md)
+  consumes its snapshots; it does not set the simulation rate.
+
+[City](CITY.md), [Battle](BATTLE.md) and [Sandbox](SANDBOX.md) also have
+standalone workloads. Offscreen timings, simulation throughput and frames
+presented by a window measure different work.
 
 ## Compose a simulation
 

@@ -2,12 +2,11 @@
 
 `simivo-physics`（碰撞查询 `API_VERSION = 1`；刚体动力学 `RIGID_BODY_API_VERSION = 1`；快照格式 `PHYSICS_SNAPSHOT_VERSION = 1`）是 Simivo 的确定性 2D 碰撞查询与刚体动力学引擎包，提供基础几何形状、64 位碰撞分层、重叠检测、接触计算、射线投射、线性扫掠（shape-cast）、运动学滑动、2D 刚体求解、碰撞/传感器事件、休眠唤醒与原子快照回放。公开接口入口见 [`src/lib.rs`](src/lib.rs)。
 
-## ABI v1 设计原则
+## 如何选用接口
 
-- **完全独立于具体游戏与渲染**：不包含任何游戏玩法规则、单位类型、经济逻辑、渲染器、窗口系统或墙上时间（工作区 `clippy.toml` 禁止调用 `std::time::SystemTime::now`）。
-- **极简依赖与内存安全**：仅依赖 Rust 标准库与 `serde`，全包强制 `#![forbid(unsafe_code)]`，不依赖 Bevy、GPU 或音频后端。
-- **内置 Bevy 复用核查**：经核查仓库内置 Bevy 源码（见 [`BEVY.md`](../../BEVY.md) 与 [开发进度表](../../simivo-progress.md)），内置 `bevy_shape` 仅包含基础包围体相交与 2D 射线，不提供 2D 刚体动力学、多点接触流形、序贯冲量约束求解或确定性休眠/快照能力；因此 `simivo-physics` 在保持零重型外部依赖与纯模拟边界的前提下独立实现 2D 刚体求解层。
-- **只读并发与确定性**：`CollisionWorld` 的全部查询方法均以 `&self` 借用，结果与插入历史及宽相网格分桶布局无关，严格等价于按规范顺序执行的 `O(N)` 暴力扫描；`PhysicsWorld` 在此基础上保证固定步长刚体步进与跨架构逐拍零容差一致。
+- 只需判断是否命中、能否通行或如何沿墙滑动时，使用 `CollisionWorld`。共享场景中的[疏散救援](../scenes/src/evacuation.rs)走这条路径。
+- 要模拟推挤、反弹、堆叠和休眠时，使用 `PhysicsWorld`。它维护刚体和接触状态，支持保存与恢复快照。下方两个刚体示例验证的是这个接口。
+- 两者都通过 `simivo::physics` 导出，使用自己的二维 `Vec2` 和 `f64`。本包仅依赖标准库和 `serde`，不依赖 Bevy、渲染器或外部物理引擎。它不提供三维刚体模拟。
 
 ## R7 碰撞与空间查询接口概览
 
@@ -21,7 +20,7 @@
 
 ## R8 2D 刚体动力学、事件、休眠与原子快照
 
-R8 在完全兼容 R7 碰撞查询 ABI 的基础上，新增纯 Rust 确定性 2D 刚体动力学子系统：
+刚体求解与碰撞查询共用几何形状和图层过滤。下表列出固定步进需要的状态和接口：
 
 | 模块 | 公开类型与接口 | 说明 |
 |---|---|---|
@@ -32,11 +31,16 @@ R8 在完全兼容 R7 碰撞查询 ABI 的基础上，新增纯 Rust 确定性 2
 | 休眠与唤醒 | `SolverConfig::allow_sleep`、`wake_body*`、`set_sleeping*`、`RigidBody::sleeping` / `sleep_timer` | 线速度与角速度连续低运动满 `sleep_time_threshold` 后自动休眠；施加力/冲量、运动学扰动或外部撞击立即唤醒静止堆叠，恢复全链路接触求解 |
 | 原子快照（[`src/snapshot.rs`](src/snapshot.rs)） | `PhysicsSnapshot`、`PHYSICS_SNAPSHOT_VERSION`、`SnapshotErrorKind`、`PhysicsWorld::snapshot` / `from_snapshot` / `restore` | 版本化自校验快照，完整保存刚体位姿/速度/待施加力、槽池代际与活跃接触/传感器集合；实现 `serde::Serialize` + `Deserialize`，`restore` 校验失败时原子回滚不污染当前世界，恢复后零多余事件、逐拍零容差续跑 |
 
-### 零容差跨架构确定性保障（0-Tolerance Cross-Arch Determinism）
+### 跨架构验证覆盖了什么
 
-- **零平台 `libm` 三角函数依赖**：[`src/math.rs`](src/math.rs) 内置纯 IEEE-754 `f64` 多项式实现的 `det_sin_cos`（范围归约至 `[-pi/4, pi/4]` 配合 15/16 阶无 FMA Horner 多项式）与 `det_atan2`（23 阶奇 Taylor 多项式），消除 Mac arm64 与 Linux x86_64 之间 `libm` 末位 ULP 漂移。
-- **规范化数值与容器**：所有 `-0.0` 统一规范为 `+0.0`；全包零 `HashMap`/`HashSet`，全部遍历与求解严格按 `BodyId` / `ColliderId` 升序；全包零 `unsafe`。
-- **跨机逐拍轨迹对拍**：`PhysicsWorld::format_trace_rows()` 按跨架构验收标准输出 11 列 CSV（`step,body_id,px,py,rot,vx,vy,ang_vel,sleeping,contacts,digest`），可直接用于 arm64 ↔ x86_64 逐拍零容差比对。
+第八轮在 macOS arm64 与 Linux x86_64 上分别运行 `rescue_push` 和
+`warehouse_knockdown`，每个示例各用种子 `1380930894` 和 `1`。四组逐步轨迹的
+11 列 CSV 在两端逐字节一致。两个示例还检查了从快照恢复后继续运行的结果。
+这组数据不保证任意平台、输入或编译选项下都能得到相同的浮点结果。
+
+[数学实现](src/math.rs)用 `det_sin_cos` 和 `det_atan2` 减少对平台三角函数的依赖，
+并在计算摘要时规范化带符号的零。用 `PhysicsWorld::format_trace_rows` 导出
+`step,body_id,px,py,rot,vx,vy,ang_vel,sleeping,contacts,digest`，可按步号和刚体 ID 定位差异。
 
 ## 坐标、闭区间、容差与法线约定
 
@@ -47,7 +51,7 @@ R8 在完全兼容 R7 碰撞查询 ABI 的基础上，新增纯 Rust 确定性 2
   - `GEOMETRY_EPSILON = 1e-12`：二次判别式切线吸附与几何一致性容差。
   - `SWEEP_TOI_EPSILON = 1e-9`：迭代保守推进扫掠的收敛容差。
 - **规范法线与初始重叠**：
-  - 表面法线保持单位长度（`f64` 精度下 `|n| == 1.0`）。
+  - 非退化表面法线按单位长度计算。初始重叠的射线命中是例外，见下文。
   - `Contact` / `ContactManifold` 发生完全同心或退化重叠且方向未定义时，规范分离法线固定为 `Vec2::X` `(1.0, 0.0)`，确保沿 `normal * depth` 平移可干净分离。
   - `InitialOverlapPolicy::ReportAtZero` 会在 `toi == 0.0` 报告初始重叠（`started_overlapping == true`）；对于 `RayHit`，此时 `point == ray.origin()` 且 `normal == Vec2::ZERO`。若设为 `InitialOverlapPolicy::Ignore`，则跳过 `toi == 0.0` 已重叠的碰撞体。
 
@@ -90,12 +94,12 @@ R8 在完全兼容 R7 碰撞查询 ABI 的基础上，新增纯 Rust 确定性 2
   - 第二枚高弹性小球（`restitution = 0.85`）在 `tick = 320` 撞击右侧挡墙高速回弹，随后全部货箱与球体在摩擦与阻尼下平稳重新休眠；
   - 在 `tick = 120`（`PhysicsWorld::from_snapshot`）与 `tick = 250`（`PhysicsWorld::restore`）两个切点完成至 `tick = 500` 的零容差续跑校验。
 
-按照工作区集中构建节奏，待集成人完成本轮构建与验收后，可在仓库根目录运行：
+在仓库根目录运行以下示例。需要比较两台机器的轨迹时，使用相同提交、构建配置和种子，分别保存 `--dump-trace` 输出：
 
 ```sh
-cargo run -p simivo-physics --example collision_queries
-cargo run -p simivo-physics --example corridor_sweep
-cargo run -p simivo-physics --example rescue_push -- --seed 1380930894
-cargo run -p simivo-physics --example warehouse_knockdown -- --seed 1380930894
-cargo run -p simivo-physics --example warehouse_knockdown -- --seed 1 --dump-trace /tmp/warehouse-seed1.csv
+cargo run --locked -p simivo-physics --example collision_queries
+cargo run --locked -p simivo-physics --example corridor_sweep
+cargo run --locked -p simivo-physics --example rescue_push -- --seed 1380930894
+cargo run --locked -p simivo-physics --example warehouse_knockdown -- --seed 1380930894
+cargo run --locked -p simivo-physics --example warehouse_knockdown -- --seed 1 --dump-trace /tmp/warehouse-seed1.csv
 ```

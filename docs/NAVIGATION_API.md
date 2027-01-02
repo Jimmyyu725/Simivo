@@ -2,7 +2,7 @@
 
 - Crate：`simivo-navigation`（路径 `crates/navigation`，统一由 `simivo::navigation` 与 `simivo::prelude` 重导出）
 - 契约版本号：`NAVIGATION_API_VERSION = 1`
-- 依赖边界：仅依赖 `simivo-spatial` 与 Rust 标准库；`#![forbid(unsafe_code)]`，不依赖 `simivo-core`、Bevy、wgpu、壁钟或具体游戏类型，不含兵种、阵营、经济或战争迷雾规则。
+- 依赖边界：默认只依赖 `simivo-spatial` 与 Rust 标准库；可选的 `serde` 功能为导航数据提供序列化支持；`#![forbid(unsafe_code)]`，不依赖 `simivo-core`、Bevy、wgpu、壁钟或具体游戏类型，不含兵种、阵营、经济或战争迷雾规则。
 
 ## 1. 坐标、单位与代价
 
@@ -58,8 +58,14 @@
   - `TieBreak::CardinalClockwise`：顺时针正交优先 N, E, S, W（八向随后 NE, SE, SW, NW）。
 - 单点 `find_path` 与 `FlowField::trace_path` 在相同 `TieBreak` 下给出逐格一致的最优路径。
 
-## 8. 跨仓只读锁定约定（游戏仓 `simivo-rts`）
+## 8. 接入与示例
 
-- 游戏仓原有 `.engine`（指向 Simivo R5 `940c095`）与 `tools/engine.sha256` 保持不变，`simivo-core` 仅由 `.engine/crates/core` 提供。
-- 新增独立只读链接 `.engine-r7`（列入 `.gitignore` 与 workspace `exclude`）指向冻结的 Simivo R7 候选，由 `tools/r7-modules.sha256` 在 `tools/round.py` 中逐文件校验。
-- 因为 `simivo-navigation` 仅依赖 `simivo-spatial` 且不依赖 `simivo-core`，游戏仓引入 R7 模块不会出现双份 `simivo-core`。建议 R7 后续碰撞物理与通用 AI crate 同样保持对 `simivo-core` 零依赖；如确需依赖须先报集成人确认。
+- 使用根包时，从 `simivo::navigation` 导入导航 API。直接依赖 `simivo-navigation` 时，从 `simivo_navigation` 导入。两种写法使用同一套实现，不需要额外的游戏仓库。
+- [独立疏散示例](../crates/navigation/examples/evacuation.rs)在 48 × 32 的平面图上引导 80 名行人离开建筑。第 25 步封堵出口后，旧流场失效，代理需重新选择路径。
+- [共享场景中的疏散救援](../crates/scenes/src/evacuation.rs)另有救援队、障碍物和余震事件。它使用相同的导航库，但不是上面的独立示例。[存档续跑](SCENES.md#resume-an-evacuation)使用这个场景。
+
+在仓库根目录运行独立示例：
+
+```sh
+cargo run --locked -p simivo-navigation --example evacuation
+```

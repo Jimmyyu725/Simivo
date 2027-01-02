@@ -78,9 +78,10 @@ All are exported by `simivo::runtime` and `simivo::prelude` with the default fea
 | `TerrainTile<'_>` | `node`, `centre`, `offset`, `positions`, `normals`, `colours`, `indices`, and `ground()` without the skirt |
 | `PlanetError` | See [Errors](#errors) |
 
-The highest ground is not a setting, because `Relief::highest` already states it. The earlier exports are unchanged:
-`PlanetLodPlugin`, `PlanetStreaming`, `PlanetView`, `PlanetTile`, `LodStats`, the terrain types, `ThreadPool`, the Bevy
-packages, and `gpu` and `graph` with the feature `render`. There are no new features or dependencies.
+The upper bound comes from `Relief::highest`. `PlanetRuntime` requires the
+default `bevy` feature, not `render`. Only enable `render` for the GPU and
+render graph integrations. For the scene and media adapters, see
+[host integration](../BEVY.md#host-integration).
 
 ## Life of a runtime
 
