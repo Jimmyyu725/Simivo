@@ -149,6 +149,38 @@ final class Trace {
     }
 }
 
+struct MediaCue: Decodable {
+    let voice: UInt64
+    let bus: String
+    let clip: String
+    let freqHz: Int
+    let durationMs: Int
+    let gain: Double
+    let pitch: Double
+    let tick: Int
+}
+
+struct MediaFeedback: Decodable {
+    let generation: Int
+    let scene: String
+    let assetsLoaded: Int
+    let assetsUnloadedTotal: Int
+    let activeAnimations: Int
+    let activeVoices: Int
+    let eventTriggered: Int
+    let scheduledVoice: Int
+    let renderedPcmFrames: Int
+    let deviceOutputVoices: Int
+    let suppressedTotal: Int
+    let stolenTotal: Int
+    let degraded: Bool
+    let pulseLevel: Double
+    let alertLevel: Double
+    let animEventsThisStep: Int
+    let digest: String
+    let cues: [MediaCue]
+}
+
 struct Frame: Decodable {
     let wire, snapshotVersion, sceneID, previousTick, previousNS, timeNS, applyNS, packNS: Int
     let probeGenerations: [UInt32]
@@ -161,6 +193,7 @@ struct Frame: Decodable {
     let engaged, alive: [Int]
     let markers, population, field, bullets, hits: Int
     let enemy: [CGFloat]?
+    let media: MediaFeedback?
 }
 struct Packet {
     let info: Frame

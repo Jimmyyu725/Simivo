@@ -20,8 +20,13 @@ pub mod batch;
 pub mod gpu;
 #[cfg(feature = "render")]
 pub mod graph;
+pub mod media;
 mod runtime;
 
+pub use media::{
+    SimivoAnimLoader, SimivoAnimated, SimivoAnimationAsset, SimivoAudioAsset, SimivoMediaError, SimivoMediaPlugin,
+    SimivoMediaResource, SimivoMediaStep, SimivoWavLoader,
+};
 pub use rayon::ThreadPool;
 pub use runtime::{
     PlanetConfig, PlanetError, PlanetFrame, PlanetRuntime, PlanetSea, PlanetStats, PlanetWorkers, TerrainTile,
@@ -32,7 +37,7 @@ pub use simivo_planet::{Relief, Skin, Stone, cube::Node, tree::Globe};
 // runtime types without separately selecting an engine revision.
 pub use {
     bevy_app as app, bevy_asset as asset, bevy_camera as camera, bevy_ecs as ecs, bevy_math as math, bevy_mesh as mesh,
-    bevy_transform as transform,
+    bevy_reflect as reflect, bevy_transform as transform,
 };
 #[cfg(feature = "render")]
 pub use {bevy_light as light, bevy_render as render};

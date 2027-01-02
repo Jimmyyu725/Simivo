@@ -1,7 +1,10 @@
 //! A small, synchronous, single-writer scene service for the bundled Mac client.
 //! Exactly one request can be in flight. Stdout is a binary protocol; diagnostics use stderr.
+#![forbid(unsafe_code)]
+mod media;
 mod wire;
 
+use media::{MediaStepInput, PlaygroundMedia};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use simivo_scenes::{Command, Formation, MAX_BATCH_STEPS, Scenario, Simulation};
@@ -9,9 +12,9 @@ use std::io::{self, BufRead, Write};
 use std::time::Instant;
 use wire::{Heading, XY_MASK, actor_marker, evacuation_marker, impact_key, marker, motion_word, probe_generations};
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Mode {
+pub(crate) enum Mode {
     City,
     Battle,
     Sandbox,
@@ -131,6 +134,7 @@ struct Host {
     motion: Vec<u32>,
     headings: Vec<Heading>,
     field: Vec<u8>,
+    media: PlaygroundMedia,
 }
 
 impl Host {
@@ -150,12 +154,23 @@ impl Host {
         let battle = q.scene == Mode::Battle;
         let evacuation = q.scene == Mode::Evacuation;
         let mut responses = Vec::with_capacity(q.commands.len());
+        let mut accepted_orders = 0usize;
+        let mut accepted_attacks = 0usize;
+        let mut accepted_jams = 0usize;
         let apply_start = Instant::now();
         for command in &q.commands {
             let start = Instant::now();
             let mut receipt = dispatch(s, command);
             if v2 {
                 receipt["applyNS"] = (start.elapsed().as_nanos() as u64).into();
+                if receipt["ok"].as_bool() == Some(true) {
+                    match receipt["action"].as_str() {
+                        Some("move" | "order") => accepted_orders += 1,
+                        Some("attack") => accepted_attacks += 1,
+                        Some("jam") => accepted_jams += 1,
+                        _ => {}
+                    }
+                }
             }
             responses.push(receipt);
         }
@@ -304,6 +319,22 @@ impl Host {
             header["impactRuns"] = json!(runs);
             header["impactFirst"] = json!(events.first().map(impact_key));
             header["impactLast"] = json!(events.last().map(impact_key));
+            let media_snap = self.media.update(&MediaStepInput {
+                mode: q.scene,
+                generation: stamp.world_generation,
+                tick: stamp.tick,
+                steps: q.steps,
+                jam: m.jam,
+                arrived: m.arrived,
+                queued: m.queued,
+                engaged_a: m.engaged[0],
+                visible_hits: hits,
+                bullets: s.projectiles().len(),
+                accepted_orders,
+                accepted_attacks,
+                accepted_jams,
+            });
+            header["media"] = serde_json::to_value(media_snap).map_err(|e| e.to_string())?;
             header["packNS"] = (pack_start.elapsed().as_nanos() as u64).into();
         }
         Ok(header)
@@ -623,5 +654,211 @@ mod contracts {
         assert_eq!(r4["selected"], 0);
         assert_eq!(r4["field"], 16384);
         assert_eq!(r4["population"], 240);
+    }
+
+    #[test]
+    fn evacuation_and_battle_emit_observable_media_feedback_and_unload_on_switch() {
+        let mut host = Host::default();
+
+        // Evacuation phase: trigger aftershock alarm via jam command.
+        let mut alarm_req = Request { wire: 2, ..req(Mode::Evacuation, 60, 4) };
+        alarm_req.commands.push(serde_json::from_str(r#"{"id":1,"action":"jam"}"#).unwrap());
+        let r_alarm = host.process(alarm_req).unwrap();
+        let m_alarm = &r_alarm["media"];
+
+        let mut media_keys: Vec<&str> = m_alarm.as_object().unwrap().keys().map(String::as_str).collect();
+        media_keys.sort_unstable();
+        assert_eq!(
+            media_keys,
+            [
+                "activeAnimations",
+                "activeVoices",
+                "alertLevel",
+                "animEventsThisStep",
+                "assetsLoaded",
+                "assetsUnloadedTotal",
+                "cues",
+                "degraded",
+                "deviceOutputVoices",
+                "digest",
+                "eventTriggered",
+                "generation",
+                "pulseLevel",
+                "renderedPcmFrames",
+                "scene",
+                "scheduledVoice",
+                "stolenTotal",
+                "suppressedTotal",
+            ]
+        );
+        assert_eq!(m_alarm["generation"], 1);
+        assert_eq!(m_alarm["scene"], "evacuation");
+        assert_eq!(m_alarm["assetsLoaded"], 6);
+        assert_eq!(m_alarm["assetsUnloadedTotal"], 0);
+        assert!(m_alarm["eventTriggered"].as_u64().unwrap() > 0);
+        assert!(m_alarm["scheduledVoice"].as_u64().unwrap() > 0);
+        assert!(m_alarm["renderedPcmFrames"].as_u64().unwrap() > 0);
+        assert_eq!(m_alarm["deviceOutputVoices"], 0);
+        assert_eq!(m_alarm["degraded"], true);
+        assert!(m_alarm["alertLevel"].as_f64().unwrap() > 0.0);
+        assert!(m_alarm["animEventsThisStep"].as_u64().unwrap() >= 1);
+        assert_eq!(m_alarm["digest"].as_str().unwrap().len(), 16);
+
+        let alarm_cues = m_alarm["cues"].as_array().unwrap();
+        assert!(!alarm_cues.is_empty());
+        let mut cue_keys: Vec<&str> = alarm_cues[0].as_object().unwrap().keys().map(String::as_str).collect();
+        cue_keys.sort_unstable();
+        assert_eq!(cue_keys, ["bus", "clip", "durationMs", "freqHz", "gain", "pitch", "tick", "voice"]);
+        assert!(alarm_cues.iter().any(|c| c["clip"] == "evac_alarm" && c["bus"] == "alert" && c["freqHz"] == 880));
+
+        // Clear aftershock so exits clear quickly, then step until civilian rescues emit pulse + chime.
+        let mut clear_jam = Request { wire: 2, ..req(Mode::Evacuation, 60, 1) };
+        clear_jam.commands.push(serde_json::from_str(r#"{"id":2,"action":"jam"}"#).unwrap());
+        let _ = host.process(clear_jam).unwrap();
+
+        let mut saw_rescue_pulse = false;
+        let mut saw_rescue_chime = false;
+        let mut suppressed_before_battle = m_alarm["suppressedTotal"].as_u64().unwrap();
+        for _ in 0..35 {
+            let r = host.process(Request { wire: 2, ..req(Mode::Evacuation, 60, 8) }).unwrap();
+            let media = &r["media"];
+            suppressed_before_battle = media["suppressedTotal"].as_u64().unwrap();
+            assert_eq!(media["deviceOutputVoices"], 0);
+            assert_eq!(media["degraded"], true);
+            if media["pulseLevel"].as_f64().unwrap() > 0.0 {
+                saw_rescue_pulse = true;
+            }
+            if media["cues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["clip"] == "evac_rescued" && c["bus"] == "sfx" && c["freqHz"] == 660)
+            {
+                saw_rescue_chime = true;
+            }
+            if saw_rescue_pulse && saw_rescue_chime {
+                break;
+            }
+        }
+        assert!(saw_rescue_pulse, "expected Evacuation rescue pulse animation");
+        assert!(saw_rescue_chime, "expected Evacuation rescue chime cue");
+
+        // Switch to dense Battle: verify prior Evacuation assets unload cleanly and generation advances.
+        let r_switch = host.process(Request { wire: 2, dense: true, ..req(Mode::Battle, 256, 8) }).unwrap();
+        let m_switch = &r_switch["media"];
+        assert_eq!(m_switch["generation"], 2);
+        assert_eq!(m_switch["scene"], "battle");
+        assert_eq!(m_switch["assetsLoaded"], 6);
+        assert_eq!(m_switch["assetsUnloadedTotal"], 6);
+        assert_eq!(m_switch["deviceOutputVoices"], 0);
+        assert_eq!(m_switch["degraded"], true);
+
+        let mut saw_battle_pulse = m_switch["pulseLevel"].as_f64().unwrap() > 0.0;
+        let mut saw_battle_cue = m_switch["cues"].as_array().unwrap().iter().any(|c| c["clip"] == "battle_hit");
+        let mut saw_battle_suppressed = m_switch["suppressedTotal"].as_u64().unwrap() > suppressed_before_battle;
+        let mut last_battle = r_switch;
+
+        for _ in 0..25 {
+            if saw_battle_pulse && saw_battle_cue && saw_battle_suppressed {
+                break;
+            }
+            let r = host.process(Request { wire: 2, dense: true, ..req(Mode::Battle, 256, 8) }).unwrap();
+            let media = &r["media"];
+            assert_eq!(media["deviceOutputVoices"], 0);
+            assert_eq!(media["degraded"], true);
+            if media["pulseLevel"].as_f64().unwrap() > 0.0 {
+                saw_battle_pulse = true;
+            }
+            if media["cues"].as_array().unwrap().iter().any(|c| c["clip"] == "battle_hit") {
+                saw_battle_cue = true;
+            }
+            if media["suppressedTotal"].as_u64().unwrap() > suppressed_before_battle {
+                saw_battle_suppressed = true;
+            }
+            last_battle = r;
+        }
+        assert!(saw_battle_pulse, "expected Battle impact pulse animation");
+        assert!(saw_battle_cue, "expected Battle impact audio cue");
+        assert!(saw_battle_suppressed, "expected Battle duplicate hit suppression");
+
+        // Paused read (steps == 0, no commands) emits zero cues and zero animation events.
+        let paused = host.process(Request { wire: 2, dense: true, ..req(Mode::Battle, 256, 0) }).unwrap();
+        let m_paused = &paused["media"];
+        assert!(m_paused["cues"].as_array().unwrap().is_empty());
+        assert_eq!(m_paused["animEventsThisStep"], 0);
+        assert_eq!(m_paused["eventTriggered"], last_battle["media"]["eventTriggered"]);
+        assert_eq!(m_paused["renderedPcmFrames"], last_battle["media"]["renderedPcmFrames"]);
+        assert_eq!(m_paused["digest"], last_battle["media"]["digest"]);
+
+        // Legacy wire == 1 request must omit "media" completely.
+        let legacy = host.process(Request { wire: 1, dense: true, ..req(Mode::Battle, 256, 0) }).unwrap();
+        assert!(legacy.get("media").is_none());
+        assert!(legacy.get("wire").is_none());
+    }
+
+    #[test]
+    fn media_feedback_is_deterministic_across_independent_hosts() {
+        fn run_sequence() -> Vec<Value> {
+            let mut host = Host::default();
+            let mut replies = Vec::new();
+
+            let mut evac_start = Request { wire: 2, ..req(Mode::Evacuation, 60, 4) };
+            evac_start
+                .commands
+                .push(serde_json::from_str(r#"{"id":1,"action":"select","a":[0,0],"b":[2048,2048]}"#).unwrap());
+            evac_start.commands.push(serde_json::from_str(r#"{"id":2,"action":"move","a":[1024,1024]}"#).unwrap());
+            evac_start.commands.push(serde_json::from_str(r#"{"id":3,"action":"jam"}"#).unwrap());
+            replies.push(host.process(evac_start).unwrap());
+
+            let mut evac_clear = Request { wire: 2, ..req(Mode::Evacuation, 60, 1) };
+            evac_clear.commands.push(serde_json::from_str(r#"{"id":4,"action":"jam"}"#).unwrap());
+            replies.push(host.process(evac_clear).unwrap());
+
+            for _ in 0..25 {
+                replies.push(host.process(Request { wire: 2, ..req(Mode::Evacuation, 60, 8) }).unwrap());
+            }
+            replies.push(host.process(Request { wire: 2, ..req(Mode::Evacuation, 60, 0) }).unwrap());
+
+            let mut battle_start = Request { wire: 2, dense: true, ..req(Mode::Battle, 256, 4) };
+            battle_start
+                .commands
+                .push(serde_json::from_str(r#"{"id":5,"action":"select","a":[0,0],"b":[2048,2048]}"#).unwrap());
+            replies.push(host.process(battle_start).unwrap());
+
+            for _ in 0..15 {
+                replies.push(host.process(Request { wire: 2, dense: true, ..req(Mode::Battle, 256, 8) }).unwrap());
+            }
+            replies.push(host.process(Request { wire: 2, dense: true, ..req(Mode::Battle, 256, 0) }).unwrap());
+            replies
+        }
+
+        let run_a = run_sequence();
+        let run_b = run_sequence();
+        assert_eq!(run_a.len(), run_b.len());
+
+        let mut saw_any_cue = false;
+        for (idx, (a, b)) in run_a.iter().zip(&run_b).enumerate() {
+            let ma = &a["media"];
+            let mb = &b["media"];
+            assert_eq!(ma["digest"], mb["digest"], "step {idx}: media digest mismatch");
+            assert_eq!(ma["cues"], mb["cues"], "step {idx}: media cues mismatch");
+            assert_eq!(ma["pulseLevel"], mb["pulseLevel"], "step {idx}: pulseLevel mismatch");
+            assert_eq!(ma["alertLevel"], mb["alertLevel"], "step {idx}: alertLevel mismatch");
+            assert_eq!(ma["eventTriggered"], mb["eventTriggered"], "step {idx}: eventTriggered mismatch");
+            assert_eq!(ma["scheduledVoice"], mb["scheduledVoice"], "step {idx}: scheduledVoice mismatch");
+            assert_eq!(ma["renderedPcmFrames"], mb["renderedPcmFrames"], "step {idx}: renderedPcmFrames mismatch");
+            assert_eq!(ma["deviceOutputVoices"], mb["deviceOutputVoices"], "step {idx}: deviceOutputVoices mismatch");
+            assert_eq!(ma, mb, "step {idx}: full media snapshot diverged");
+            if !ma["cues"].as_array().unwrap().is_empty() {
+                saw_any_cue = true;
+            }
+        }
+        assert!(saw_any_cue, "expected at least one audio cue across the deterministic run");
+        let last = &run_a.last().unwrap()["media"];
+        assert!(last["eventTriggered"].as_u64().unwrap() > 0);
+        assert!(last["scheduledVoice"].as_u64().unwrap() > 0);
+        assert!(last["renderedPcmFrames"].as_u64().unwrap() > 0);
+        assert_eq!(last["deviceOutputVoices"], 0);
+        assert!(last["assetsUnloadedTotal"].as_u64().unwrap() > 0);
     }
 }

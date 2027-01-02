@@ -19,10 +19,13 @@ bevy_ecs.workspace = true
 bevy_light = { workspace = true, optional = true }
 bevy_math.workspace = true
 bevy_mesh.workspace = true
+bevy_reflect = { path = "../../vendor/bevy/crates/bevy_reflect", default-features = false }
 bevy_render = { workspace = true, optional = true }
 bevy_transform.workspace = true
+serde_json.workspace = true
 simivo-camera.workspace = true
 simivo-gpu = { path = "../gpu", optional = true }
+simivo-media = { path = "../media" }
 wgpu = { workspace = true, optional = true }
 simivo-planet = { path = "../planet" }
 rayon.workspace = true
