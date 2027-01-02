@@ -23,8 +23,8 @@ const CORRUPT_VERIFY_TICKS: u64 = 25;
 const CORRUPT_FOLLOWUP_TICKS: u64 = 5;
 
 const USAGE: &str = "\
-simivo-save-probe run [--civilians <N>] [--rescuers <M>] [--ticks <T>] [--aftershock-at <A>] [--stop-on-complete] --out <CSV_PATH> [--save-at <SNAP_TICK> <SAVE_PATH>] [--meta <META_JSON>] [--media-report <JSON_PATH>]
-simivo-save-probe load-and-continue --save <SAVE_PATH> [--ticks <T>] [--aftershock-at <A>] [--stop-on-complete] --out <CSV_PATH> [--meta <META_JSON>]
+simivo-save-probe run [--civilians <N>] [--rescuers <M>] [--ticks <T>] [--aftershock-at <A>] [--aftershock-end <E>] [--stop-on-complete] --out <CSV_PATH> [--save-at <SNAP_TICK> <SAVE_PATH>] [--meta <META_JSON>] [--media-report <JSON_PATH>]
+simivo-save-probe load-and-continue --save <SAVE_PATH> [--ticks <T>] [--aftershock-at <A>] [--aftershock-end <E>] [--stop-on-complete] --out <CSV_PATH> [--meta <META_JSON>]
 simivo-save-probe verify-corrupt --save <BAD_SAVE_PATH>";
 
 struct RunConfig {
@@ -32,6 +32,7 @@ struct RunConfig {
     rescuers: usize,
     ticks: u64,
     aftershock_at: u64,
+    aftershock_end: u64,
     stop_on_complete: bool,
     out_path: PathBuf,
     save_points: Vec<(u64, PathBuf)>,
@@ -43,6 +44,7 @@ struct ContinueConfig {
     save_path: PathBuf,
     ticks: u64,
     aftershock_at: u64,
+    aftershock_end: u64,
     stop_on_complete: bool,
     out_path: PathBuf,
     meta_path: Option<PathBuf>,
@@ -89,6 +91,7 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
     let mut rescuers = DEFAULT_RESCUERS;
     let mut ticks = DEFAULT_TICKS;
     let mut aftershock_at = DEFAULT_AFTERSHOCK_AT;
+    let mut aftershock_end = 0_u64;
     let mut stop_on_complete = false;
     let mut out_path: Option<PathBuf> = None;
     let mut save_points: Vec<(u64, PathBuf)> = Vec::new();
@@ -106,6 +109,8 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
             ticks = parse_u64(val, "--ticks")?;
         } else if let Some(val) = arg.strip_prefix("--aftershock-at=") {
             aftershock_at = parse_u64(val, "--aftershock-at")?;
+        } else if let Some(val) = arg.strip_prefix("--aftershock-end=") {
+            aftershock_end = parse_u64(val, "--aftershock-end")?;
         } else if let Some(val) = arg.strip_prefix("--out=") {
             out_path = Some(PathBuf::from(val));
         } else if let Some(val) = arg.strip_prefix("--meta=") {
@@ -118,6 +123,7 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
                 "--rescuers" => rescuers = parse_usize(&next_value(args, &mut i, arg)?, arg)?,
                 "--ticks" => ticks = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
                 "--aftershock-at" => aftershock_at = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
+                "--aftershock-end" => aftershock_end = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
                 "--stop-on-complete" => stop_on_complete = true,
                 "--out" => out_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
                 "--meta" => meta_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
@@ -145,6 +151,7 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
         rescuers,
         ticks,
         aftershock_at,
+        aftershock_end,
         stop_on_complete,
         out_path,
         save_points,
@@ -157,6 +164,7 @@ fn parse_continue_args(args: &[String]) -> Result<ContinueConfig, String> {
     let mut save_path: Option<PathBuf> = None;
     let mut ticks = DEFAULT_TICKS;
     let mut aftershock_at = DEFAULT_AFTERSHOCK_AT;
+    let mut aftershock_end = 0_u64;
     let mut stop_on_complete = false;
     let mut out_path: Option<PathBuf> = None;
     let mut meta_path: Option<PathBuf> = None;
@@ -170,6 +178,8 @@ fn parse_continue_args(args: &[String]) -> Result<ContinueConfig, String> {
             ticks = parse_u64(val, "--ticks")?;
         } else if let Some(val) = arg.strip_prefix("--aftershock-at=") {
             aftershock_at = parse_u64(val, "--aftershock-at")?;
+        } else if let Some(val) = arg.strip_prefix("--aftershock-end=") {
+            aftershock_end = parse_u64(val, "--aftershock-end")?;
         } else if let Some(val) = arg.strip_prefix("--out=") {
             out_path = Some(PathBuf::from(val));
         } else if let Some(val) = arg.strip_prefix("--meta=") {
@@ -179,6 +189,7 @@ fn parse_continue_args(args: &[String]) -> Result<ContinueConfig, String> {
                 "--save" => save_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
                 "--ticks" => ticks = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
                 "--aftershock-at" => aftershock_at = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
+                "--aftershock-end" => aftershock_end = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
                 "--stop-on-complete" => stop_on_complete = true,
                 "--out" => out_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
                 "--meta" => meta_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
@@ -190,7 +201,7 @@ fn parse_continue_args(args: &[String]) -> Result<ContinueConfig, String> {
 
     let save_path = save_path.ok_or_else(|| format!("load-and-continue requires --save <SAVE_PATH>\n{USAGE}"))?;
     let out_path = out_path.ok_or_else(|| format!("load-and-continue requires --out <CSV_PATH>\n{USAGE}"))?;
-    Ok(ContinueConfig { save_path, ticks, aftershock_at, stop_on_complete, out_path, meta_path })
+    Ok(ContinueConfig { save_path, ticks, aftershock_at, aftershock_end, stop_on_complete, out_path, meta_path })
 }
 
 fn parse_verify_corrupt_args(args: &[String]) -> Result<PathBuf, String> {
@@ -210,7 +221,12 @@ fn parse_verify_corrupt_args(args: &[String]) -> Result<PathBuf, String> {
     save_path.ok_or_else(|| format!("verify-corrupt requires --save <BAD_SAVE_PATH>\n{USAGE}"))
 }
 
-fn apply_script_for_tick(sim: &mut Simulation, tick: u64, aftershock_at: u64) -> Result<(), String> {
+fn apply_script_for_tick(
+    sim: &mut Simulation,
+    tick: u64,
+    aftershock_at: u64,
+    aftershock_end: u64,
+) -> Result<(), String> {
     let all = Command::Select { a: [0.0, 0.0], b: [sim.extent(), sim.extent()] };
     if tick == 30 {
         sim.apply(all)?;
@@ -222,6 +238,9 @@ fn apply_script_for_tick(sim: &mut Simulation, tick: u64, aftershock_at: u64) ->
     if tick == 140 {
         sim.apply(all)?;
         sim.apply(Command::Move { to: [1024.0, 512.0] })?;
+    }
+    if aftershock_end > 0 && tick == aftershock_end {
+        sim.apply(Command::Jam(false))?;
     }
     Ok(())
 }
@@ -313,7 +332,7 @@ fn cmd_run(cfg: RunConfig) -> Result<(), String> {
 
     for tick in 1..=cfg.ticks {
         let prev_metrics = sim.metrics();
-        apply_script_for_tick(&mut sim, tick, cfg.aftershock_at)?;
+        apply_script_for_tick(&mut sim, tick, cfg.aftershock_at, cfg.aftershock_end)?;
         sim.step();
         let curr_metrics = sim.metrics();
         if let Some(feedback) = &mut media {
@@ -409,7 +428,7 @@ fn cmd_load_and_continue(cfg: ContinueConfig) -> Result<(), String> {
 
     if !(cfg.stop_on_complete && sim.metrics().arrived >= civilians) && cfg.ticks > saved_tick {
         for tick in (saved_tick + 1)..=cfg.ticks {
-            apply_script_for_tick(&mut sim, tick, cfg.aftershock_at)?;
+            apply_script_for_tick(&mut sim, tick, cfg.aftershock_at, cfg.aftershock_end)?;
             sim.step();
             append_csv_row(&mut csv, &sim, civilians);
             if cfg.stop_on_complete && sim.metrics().arrived >= civilians {
