@@ -239,11 +239,23 @@ final class Playground: NSView, MTKViewDelegate {
             feedback = action == "attack" ? "目标不可见或已失效" : "指令不适用于当前场景"
         } else {
             switch action {
-            case "move": feedback = count > 0 ? "已派遣 \(num(count)) 个单位" : "请先选择可移动单位"
+            case "move":
+                feedback =
+                    config.evacuation
+                    ? (count > 0 ? "已派遣 \(num(count)) 名救援人员" : "请先框选救援队")
+                    : (count > 0 ? "已派遣 \(num(count)) 个单位" : "请先选择可移动单位")
             case "attack": feedback = count > 0 ? "\(num(count)) 个单位收到攻击指令" : "请先选择己方单位"
-            case "jam": feedback = packet?.info.jam == true ? "正在限制路口通行" : "已恢复常规通行"
+            case "jam":
+                feedback =
+                    config.evacuation
+                    ? (packet?.info.jam == true ? "余震已触发：新增塌方与烟雾" : "险情趋稳：加速清障疏散")
+                    : (packet?.info.jam == true ? "正在限制路口通行" : "已恢复常规通行")
             case "clear": feedback = "已清空选择"
-            case "select": feedback = count == 0 ? "框内没有可选单位" : "已选择 \(num(count)) 个单位"
+            case "select":
+                feedback =
+                    config.evacuation
+                    ? (count == 0 ? "框内没有救援人员" : "已选择 \(num(count)) 名救援人员")
+                    : (count == 0 ? "框内没有可选单位" : "已选择 \(num(count)) 个单位")
             default: feedback = "队形已更新"
             }
         }

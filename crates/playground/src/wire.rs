@@ -23,6 +23,19 @@ pub(super) fn actor_marker(a: &Actor, battle: bool) -> u32 {
     marker(a.pos, kind, a.hp, a.hp != 0 && a.selected, a.hp != 0 && a.visible)
 }
 
+pub(super) fn evacuation_marker(a: &Actor) -> u32 {
+    let kind = if a.team == 0 {
+        2
+    } else if a.hp >= 90 {
+        0
+    } else if a.hp >= 60 {
+        3
+    } else {
+        1
+    };
+    marker(a.pos, kind, a.hp, a.hp != 0 && a.selected, a.hp != 0 && a.visible)
+}
+
 // Indexed by actor ID, never by the rank among survivors. Keep both ends of
 // the turn so repeated requests for one tick emit the same incoming heading.
 #[derive(Clone, Copy, Default)]
@@ -172,5 +185,33 @@ mod tests {
         let actors: Vec<_> = (0..40).map(|generation| Actor { generation, ..Actor::default() }).collect();
         assert_eq!(probe_generations(&actors), [0, 1, 10, 19, 20, 39, 4, 30]);
         assert_eq!(probe_generations(&actors[7..8]), [7; 8]);
+    }
+
+    #[test]
+    fn evacuation_marker_encodes_rescuer_and_civilian_states() {
+        let pos = [120., 340.];
+        let coords = 120 | (340 << 12);
+        let rescuer = Actor { pos, team: 0, hp: 100, visible: true, selected: true, vehicle: true, ..Actor::default() };
+        assert_eq!(evacuation_marker(&rescuer), coords | (2 << 24) | (4 << 27) | (1 << 30) | (1 << 31));
+
+        let calm = Actor { pos, team: 1, hp: 100, visible: true, ..Actor::default() };
+        let calm_word = evacuation_marker(&calm);
+        assert_eq!(calm_word, coords | (4 << 27) | (1 << 31));
+        assert_eq!((calm_word >> 24) & 7, 0);
+
+        let escorted = Actor { pos, team: 1, hp: 75, visible: true, ..Actor::default() };
+        assert_eq!(evacuation_marker(&escorted), coords | (3 << 24) | (3 << 27) | (1 << 31));
+
+        let sheltering = Actor { pos, team: 1, hp: 25, visible: true, ..Actor::default() };
+        assert_eq!(evacuation_marker(&sheltering), coords | (1 << 24) | (1 << 27) | (1 << 31));
+
+        let evacuated = Actor { pos, team: 1, hp: 0, visible: false, ..Actor::default() };
+        let evacuated_word = evacuation_marker(&evacuated);
+        assert_eq!(evacuated_word, coords | (1 << 24));
+        assert_eq!(evacuated_word >> 31, 0);
+
+        // Zero HP clears visibility and selection bits even if stale flags are set.
+        let evacuated_flags = Actor { pos, team: 1, hp: 0, visible: true, selected: true, ..Actor::default() };
+        assert_eq!(evacuation_marker(&evacuated_flags), coords | (1 << 24));
     }
 }

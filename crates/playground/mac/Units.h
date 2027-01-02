@@ -474,6 +474,169 @@ inline float4 pgUnit(
     return float4(saturate(acc.rgb / acc.a), outA);
 }
 
+// Non-combat top-down emergency responder badge for Evacuation.
+// Rounded helmet/vest with bright white/mint rescue cross, directional visor arrow,
+// crisp selection ring, and fast far-LOD fallback (zero weapons or combat parts).
+inline float4 pgRescuer(
+    float2 uv,
+    float angle,
+    float sizePx,
+    float4 tint,
+    bool selected
+) {
+    float baseAlpha = saturate(tint.a);
+    if (baseAlpha < 0.008f) {
+        discard_fragment();
+        return float4(0.0f);
+    }
+
+    float sPx = max(sizePx, 1.0f);
+    float px = 1.0f / sPx;
+    float2 p = uv - float2(0.5f, 0.5f);
+    float r2 = dot(p, p);
+    float maxR = (selected || sPx < 4.5f) ? 0.50f : 0.46f;
+    if (r2 > maxR * maxR) {
+        discard_fragment();
+        return float4(0.0f);
+    }
+
+    float r = sqrt(r2);
+    float aa = clamp(px * 0.55f, 0.005f, 0.14f);
+    float4 acc = selected ? pg_detail::selectionRing(p, r, px, sPx) : float4(0.0f);
+
+    float3 base = tint.rgb;
+    float3 outlineCol = base * 0.14f + float3(0.02f, 0.04f, 0.05f);
+    float3 crossCol = float3(0.95f, 1.0f, 0.98f);
+    float detail = smoothstep(8.5f, 17.0f, sPx);
+
+    float4 badgeAcc = float4(0.0f);
+    if (detail < 0.9999f) {
+        // Fast far-LOD emergency badge: rounded responder disc with crisp white/mint rescue cross.
+        float rad = 0.305f + (1.0f - smoothstep(3.0f, 6.0f, sPx)) * (selected ? 0.015f : 0.065f);
+        float dDisc = r - rad;
+        float outFade = smoothstep(3.5f, 6.5f, sPx);
+        float outW = clamp(px * 0.55f, 0.016f, 0.055f) * outFade;
+        if (outFade > 0.001f) {
+            badgeAcc = pg_detail::over(badgeAcc, outlineCol, pg_detail::cov(dDisc - outW, aa) * outFade);
+        }
+        float hi = 1.0f - smoothstep(0.0f, rad * 0.95f, length(p + float2(0.05f, 0.06f)));
+        float3 discCol = mix(base * 0.88f, mix(base, crossCol, 0.35f), hi * 0.45f);
+        float crossVis = smoothstep(5.5f, 10.5f, sPx);
+        if (crossVis > 0.001f) {
+            float dCh = pg_detail::sdRoundBox(p, float2(0.145f, 0.048f), 0.012f);
+            float dCv = pg_detail::sdRoundBox(p, float2(0.048f, 0.145f), 0.012f);
+            discCol = mix(discCol, crossCol, pg_detail::cov(min(dCh, dCv), aa) * crossVis);
+        }
+        badgeAcc = pg_detail::over(badgeAcc, discCol, pg_detail::cov(dDisc, aa));
+    }
+
+    if (detail > 0.0001f) {
+        float ca = cos(angle);
+        float sa = sin(angle);
+        float2 lp = float2(p.x * ca + p.y * sa, -p.x * sa + p.y * ca);
+        float2 pSh = p - float2(0.025f, 0.030f);
+        float2 lpSh = float2(pSh.x * ca + pSh.y * sa, -pSh.x * sa + pSh.y * ca);
+        float light = clamp(dot(p, float2(-1.45f, -1.75f)), -0.35f, 0.35f);
+        float fine = smoothstep(19.0f, 32.0f, sPx);
+        float outlineW = clamp(px * 0.55f, 0.011f, 0.024f);
+
+        float3 vestDark = base * 0.48f + float3(0.02f, 0.05f, 0.06f);
+        float3 vestMid = mix(base, float3(0.92f, 1.0f, 0.98f), 0.08f) * 0.96f;
+        float3 vestStripe = float3(0.84f, 1.0f, 0.64f);
+        float3 helmDark = mix(vestDark, float3(0.07f, 0.24f, 0.28f), 0.45f);
+        float3 helmTop = mix(base, float3(0.92f, 1.0f, 0.98f), 0.24f);
+
+        float4 detAcc = float4(0.0f);
+
+        // 1. Soft ground contact shadow.
+        float dShBody = pg_detail::sdCapsule(lpSh, float2(-0.040f, -0.145f), float2(-0.040f, 0.145f), 0.098f);
+        float shA = (1.0f - smoothstep(-0.014f, 0.038f + 1.4f * px, dShBody)) * 0.38f;
+        detAcc = pg_detail::over(detAcc, float3(0.01f, 0.02f, 0.03f), shA);
+
+        // 2. Compact rescue medical / gear pack on back.
+        float dPack = pg_detail::sdRoundBox(lp - float2(-0.150f, 0.0f), float2(0.048f, 0.098f), 0.022f);
+        detAcc = pg_detail::over(detAcc, outlineCol, pg_detail::cov(dPack - outlineW * 0.85f, aa));
+        float3 packCol = float3(0.14f, 0.24f, 0.28f) * (0.95f + 0.26f * light);
+        if (fine > 0.001f) {
+            float strip = pg_detail::cov(abs(lp.x + 0.165f) - 0.012f, aa)
+                        * pg_detail::cov(abs(lp.y) - 0.068f, aa) * fine;
+            packCol = mix(packCol, vestStripe, strip * 0.80f);
+        }
+        detAcc = pg_detail::over(detAcc, packCol, pg_detail::cov(dPack, aa));
+
+        // 3. Rounded high-visibility rescue vest & shoulders.
+        float dVest = pg_detail::sdCapsule(lp, float2(-0.040f, -0.148f), float2(-0.040f, 0.148f), 0.094f);
+        detAcc = pg_detail::over(detAcc, outlineCol, pg_detail::cov(dVest - outlineW, aa));
+        float3 vCol = vestMid * (0.95f + 0.28f * light);
+        float refBand = pg_detail::cov(abs(abs(lp.y) - 0.118f) - 0.020f, aa)
+                      * pg_detail::cov(abs(lp.x + 0.040f) - 0.072f, aa);
+        vCol = mix(vCol, vestStripe, refBand * (0.62f + 0.24f * fine));
+        float vestCov = pg_detail::cov(dVest, aa);
+        detAcc = pg_detail::over(detAcc, vCol, vestCov);
+
+        // 4. Directional forward visor arrow (+x heading indicator).
+        float2 ap = float2(lp.x, abs(lp.y));
+        float arrowR = clamp(0.50f * px, 0.020f, 0.034f);
+        float dArrow = pg_detail::sdCapsule(ap, float2(0.176f, 0.072f), float2(0.258f, 0.0f), arrowR);
+        detAcc = pg_detail::over(detAcc, outlineCol, pg_detail::cov(dArrow - outlineW * 0.80f, aa));
+        float tipLit = smoothstep(0.175f, 0.258f, lp.x);
+        float3 arrowCol = mix(base * 1.10f, crossCol, 0.52f + 0.36f * tipLit);
+        detAcc = pg_detail::over(detAcc, arrowCol, pg_detail::cov(dArrow, aa));
+
+        // 5. Rounded emergency rescue helmet with front safety visor & bright white/mint rescue cross.
+        float2 hc = float2(0.006f, 0.0f);
+        float helmR = 0.130f;
+        float dHelmSh = length(lpSh - hc) - helmR;
+        float helmShA = (1.0f - smoothstep(-0.010f, 0.032f + px, dHelmSh)) * vestCov * 0.34f;
+        detAcc = pg_detail::over(detAcc, float3(0.01f, 0.02f, 0.03f), helmShA);
+
+        float2 hp = lp - hc;
+        float rHelmRaw = length(hp);
+        float dHelm = rHelmRaw - helmR;
+        detAcc = pg_detail::over(detAcc, outlineCol, pg_detail::cov(dHelm - outlineW, aa));
+
+        float rHelm = min(rHelmRaw / helmR, 1.0f);
+        float dome = sqrt(max(0.0f, 1.0f - rHelm * rHelm));
+        float2 hcScreen = float2(hc.x * ca - hc.y * sa, hc.x * sa + hc.y * ca);
+        float2 hScreen = (p - hcScreen) / helmR;
+        float ndl = saturate(dot(float3(hScreen, dome), float3(-0.519f, -0.619f, 0.589f)));
+
+        float3 hCol = mix(helmDark, helmTop, 0.36f + 0.64f * dome);
+        hCol = mix(hCol, crossCol, ndl * ndl * 0.42f);
+
+        // Front tinted protective visor band.
+        float dVisor = pg_detail::sdRoundBox(lp - float2(0.112f, 0.0f), float2(0.028f, 0.068f), 0.014f);
+        float visorA = pg_detail::cov(dVisor, aa) * smoothstep(0.078f, 0.100f, lp.x);
+        float visorGlint = (1.0f - smoothstep(-0.035f, 0.018f, lp.y)) * 0.45f * fine;
+        float3 visorCol = mix(float3(0.04f, 0.10f, 0.14f), float3(0.68f, 0.96f, 0.94f), visorGlint);
+        hCol = mix(hCol, visorCol, visorA * 0.92f);
+
+        // Bright white/mint rescue cross centered on helmet crown.
+        float2 cp = hp - float2(-0.012f, 0.0f);
+        float armW = clamp(0.55f * px, 0.022f, 0.032f);
+        float dCrossH = pg_detail::sdRoundBox(cp, float2(0.068f, armW), 0.007f);
+        float dCrossV = pg_detail::sdRoundBox(cp, float2(armW, 0.068f), 0.007f);
+        float dCross = min(dCrossH, dCrossV);
+        float crossMask = pg_detail::cov(dCross, aa) * (1.0f - visorA);
+        hCol = mix(hCol, crossCol, crossMask * 0.96f);
+
+        detAcc = pg_detail::over(detAcc, hCol, pg_detail::cov(dHelm, aa));
+        badgeAcc = (detail < 0.9999f) ? mix(badgeAcc, detAcc, detail) : detAcc;
+    }
+
+    acc = pg_detail::overPremul(acc, badgeAcc);
+    if (acc.a < 0.008f) {
+        discard_fragment();
+        return float4(0.0f);
+    }
+    float outA = saturate(acc.a * baseAlpha);
+    if (outA < 0.008f) {
+        discard_fragment();
+        return float4(0.0f);
+    }
+    return float4(saturate(acc.rgb / acc.a), outA);
+}
+
 // Procedural projectile and impact effect fragment.
 // uv: point_coord (0..1 top-left); angle: radians (0 right, + down);
 // kind: 4/5 projectile tracer, 6/7 hit impact; tint: effect RGBA.

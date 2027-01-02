@@ -41,8 +41,10 @@ extension Playground {
         guard let snap = packet else { return }
         let alt = options.scenario.battle ? "city" : "battle"
         func boxSelect(_ backwards: Bool) {
-            let a = onMap(0.14, 0.14)
-            let b = onMap(0.86, 0.86)
+            let lo: CGFloat = config.evacuation ? 0.06 : 0.14
+            let hi: CGFloat = config.evacuation ? 0.94 : 0.86
+            let a = onMap(lo, lo)
+            let b = onMap(hi, hi)
             marquee(backwards ? b : a, backwards ? a : b)
         }
         func attack() {

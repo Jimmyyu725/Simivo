@@ -19,10 +19,15 @@ struct Scenario {
     var dense = false
     var battle: Bool { scene == "battle" }
     var city: Bool { scene == "city" }
+    var evacuation: Bool { scene == "evacuation" }
     var extent: CGFloat { city ? 3200 : 2048 }
-    var sizes: [Int] { battle ? [2000, 10000, 50000] : [10000, 100000, 1_000_000] }
-    var heading: String { city ? "城市交通" : (battle ? (dense ? "密集会战" : "分散会战") : "指令沙盒") }
-    var index: Int { city ? 0 : (battle ? 1 : 2) }
+    var sizes: [Int] {
+        battle ? [2000, 10000, 50000] : (evacuation ? [240, 1200, 4800] : [10000, 100000, 1_000_000])
+    }
+    var heading: String {
+        city ? "城市交通" : (battle ? (dense ? "密集会战" : "分散会战") : (evacuation ? "疏散救援" : "指令沙盒"))
+    }
+    var index: Int { city ? 0 : (battle ? 1 : (evacuation ? 3 : 2)) }
 }
 
 struct Options {
@@ -56,7 +61,7 @@ struct Options {
                 }
                 speed = value
             case "--scene":
-                guard let name = it.next(), ["city", "battle", "sandbox"].contains(name) else {
+                guard let name = it.next(), ["city", "battle", "sandbox", "evacuation"].contains(name) else {
                     throw problem("场景无效")
                 }
                 scenario.scene = name
@@ -79,7 +84,9 @@ struct Options {
         let n = scenario.count
         let valid =
             scenario.battle
-            ? (32...50000).contains(n) && n % 2 == 0 : ((scenario.city ? 4096 : 1)...1_000_000).contains(n)
+            ? (32...50000).contains(n) && n % 2 == 0
+            : (scenario.evacuation
+                ? (6...12000).contains(n) : ((scenario.city ? 4096 : 1)...1_000_000).contains(n))
         guard valid else { throw problem("单位总数超出场景范围") }
         if motion && n < 32 { throw problem("轨迹采样至少需要 32 个单位") }
         if automatedInput && frames < 240 { throw problem("交互检查至少需要 240 帧") }
@@ -202,7 +209,7 @@ final class Host {
                     info.count > 0, info.markers >= info.count, info.hits >= 0, info.bullets >= 0,
                     info.hits <= info.markers - info.count, info.bullets == info.markers - info.count - info.hits,
                     info.markers <= 8_000_000,
-                    info.field == (info.scene == "city" ? 10000 : info.scene == "battle" ? 16384 : 0),
+                    info.field == (info.scene == "city" ? 10000 : (info.scene == "battle" || info.scene == "evacuation") ? 16384 : 0),
                     info.previousTick == max(0, info.tick - 1), info.tick >= 0, info.tick <= Int.max / 20_000_000,
                     info.timeNS == info.tick * 20_000_000, info.previousNS == info.previousTick * 20_000_000,
                     let motion = device.makeBuffer(length: max(4, info.markers * 4), options: .storageModeShared),

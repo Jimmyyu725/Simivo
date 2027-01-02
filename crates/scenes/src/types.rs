@@ -6,6 +6,7 @@ pub enum Scenario {
     City { entities: usize, vehicles: usize },
     Battle { side: usize, dense: bool },
     Sandbox { units: usize },
+    Evacuation { civilians: usize, rescuers: usize },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

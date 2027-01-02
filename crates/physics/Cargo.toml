@@ -1,0 +1,15 @@
+[package]
+name = "simivo-physics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Deterministic 2D collision shapes, layer filtering, overlap, raycast, sweep and kinematic queries for Simivo"
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true
