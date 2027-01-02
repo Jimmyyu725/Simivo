@@ -2,8 +2,12 @@
 //!
 //! Public API frozen by P01; implementation and dynamics unit tests completed by P04.
 
-use crate::{Collider, ColliderId, ColliderKind, CollisionFilter, PhysicsError, Pose2, Shape, Vec2};
+use crate::math::canonical_f64;
+use crate::{
+    Collider, ColliderId, ColliderKind, CollisionFilter, PhysicsError, Pose2, Rot2, Shape, SnapshotErrorKind, Vec2,
+};
 use serde::{Deserialize, Serialize};
+use std::f64::consts::PI;
 
 /// Stable host-assigned or world-allocated 64-bit rigid body identifier.
 ///
@@ -222,31 +226,182 @@ impl Default for MassProperties {
 impl MassProperties {
     pub const ZERO: Self = Self { mass: 0.0, inv_mass: 0.0, inertia: 0.0, inv_inertia: 0.0, lock_rotation: false };
 
+    fn finalize(mass: f64, inertia: f64, lock_rotation: bool) -> Result<Self, PhysicsError> {
+        if !mass.is_finite() || mass <= 0.0 {
+            return Err(PhysicsError::InvalidMass);
+        }
+        let inv_mass = 1.0 / mass;
+        if !inv_mass.is_finite() || inv_mass <= 0.0 {
+            return Err(PhysicsError::InvalidMass);
+        }
+        let (final_inertia, inv_inertia) = if lock_rotation {
+            (0.0, 0.0)
+        } else {
+            if !inertia.is_finite() || inertia <= 0.0 {
+                return Err(PhysicsError::InvalidMass);
+            }
+            let inv_i = 1.0 / inertia;
+            if !inv_i.is_finite() || inv_i <= 0.0 {
+                return Err(PhysicsError::InvalidMass);
+            }
+            (canonical_f64(inertia), canonical_f64(inv_i))
+        };
+        Ok(Self {
+            mass: canonical_f64(mass),
+            inv_mass: canonical_f64(inv_mass),
+            inertia: final_inertia,
+            inv_inertia,
+            lock_rotation,
+        })
+    }
+
+    #[inline]
+    fn canonical_zero(self) -> Self {
+        Self {
+            mass: canonical_f64(self.mass),
+            inv_mass: canonical_f64(self.inv_mass),
+            inertia: canonical_f64(self.inertia),
+            inv_inertia: canonical_f64(self.inv_inertia),
+            lock_rotation: self.lock_rotation,
+        }
+    }
+
     /// Compute analytical 2D area mass and rotational inertia from `shape` and `density > 0.0`.
     ///
     /// Rejects [`Shape::Segment`] (zero area); use [`Self::from_mass_and_shape`] or [`Self::custom`]
     /// for dynamic thin segments.
     pub fn from_shape(shape: Shape, density: f64, lock_rotation: bool) -> Result<Self, PhysicsError> {
-        let _ = (shape, density, lock_rotation);
-        todo!("implemented by P04")
+        shape.validate()?;
+        if !density.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if density <= 0.0 {
+            return Err(PhysicsError::InvalidMass);
+        }
+        let (mass, inertia) = match shape {
+            Shape::Circle { radius } => {
+                let r2 = radius * radius;
+                let mass = density * (PI * r2);
+                let inertia = 0.5 * mass * r2;
+                (mass, inertia)
+            }
+            Shape::Box { half_extents } => {
+                let width = 2.0 * half_extents.x;
+                let height = 2.0 * half_extents.y;
+                let mass = density * (width * height);
+                let inertia = mass * (width * width + height * height) / 12.0;
+                (mass, inertia)
+            }
+            Shape::Capsule { a, b, radius } => {
+                let len_sq = (b - a).length_squared();
+                let len = len_sq.sqrt();
+                let center = (a + b) * 0.5;
+                let r2 = radius * radius;
+                let m_rect = density * (2.0 * radius * len);
+                let m_circle = density * (PI * r2);
+                let mass = m_rect + m_circle;
+                let i_rect = m_rect * (len_sq + 4.0 * r2) / 12.0;
+                let i_caps = m_circle * (0.5 * r2 + 0.25 * len_sq + (4.0 * radius * len) / (3.0 * PI));
+                let inertia = i_rect + i_caps + mass * center.length_squared();
+                (mass, inertia)
+            }
+            Shape::Segment { .. } => return Err(PhysicsError::InvalidMass),
+        };
+        Self::finalize(mass, inertia, lock_rotation)
     }
 
     /// Compute analytical 2D rotational inertia for any [`Shape`] given an explicit `mass > 0.0`.
     pub fn from_mass_and_shape(shape: Shape, mass: f64, lock_rotation: bool) -> Result<Self, PhysicsError> {
-        let _ = (shape, mass, lock_rotation);
-        todo!("implemented by P04")
+        shape.validate()?;
+        if !mass.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if mass <= 0.0 {
+            return Err(PhysicsError::InvalidMass);
+        }
+        let inertia = match shape {
+            Shape::Circle { radius } => {
+                let r2 = radius * radius;
+                0.5 * mass * r2
+            }
+            Shape::Box { half_extents } => {
+                let width = 2.0 * half_extents.x;
+                let height = 2.0 * half_extents.y;
+                mass * (width * width + height * height) / 12.0
+            }
+            Shape::Capsule { a, b, radius } => {
+                let len_sq = (b - a).length_squared();
+                let len = len_sq.sqrt();
+                let center = (a + b) * 0.5;
+                let r2 = radius * radius;
+                let denom = 2.0 * len + PI * radius;
+                if !denom.is_finite() || denom <= 0.0 {
+                    return Err(PhysicsError::InvalidMass);
+                }
+                let m_rect = mass * (2.0 * len / denom);
+                let m_circle = mass * (PI * radius / denom);
+                let i_rect = m_rect * (len_sq + 4.0 * r2) / 12.0;
+                let i_caps = m_circle * (0.5 * r2 + 0.25 * len_sq + (4.0 * radius * len) / (3.0 * PI));
+                i_rect + i_caps + mass * center.length_squared()
+            }
+            Shape::Segment { a, b } => {
+                let len_sq = (b - a).length_squared();
+                let center = (a + b) * 0.5;
+                mass * len_sq / 12.0 + mass * center.length_squared()
+            }
+        };
+        Self::finalize(mass, inertia, lock_rotation)
     }
 
     /// Construct explicit custom mass properties (`mass > 0.0`; `inertia > 0.0` unless `lock_rotation`).
     pub fn custom(mass: f64, inertia: f64, lock_rotation: bool) -> Result<Self, PhysicsError> {
-        let _ = (mass, inertia, lock_rotation);
-        todo!("implemented by P04")
+        if !(mass.is_finite() && inertia.is_finite()) {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        Self::finalize(mass, inertia, lock_rotation)
     }
 
     /// Validate consistency of mass/inertia and inverse fields for `body_type`.
     pub fn validate_for(self, body_type: BodyType) -> Result<(), PhysicsError> {
-        let _ = (self, body_type);
-        todo!("implemented by P04")
+        if !(self.mass.is_finite()
+            && self.inv_mass.is_finite()
+            && self.inertia.is_finite()
+            && self.inv_inertia.is_finite())
+        {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        match body_type {
+            BodyType::Static | BodyType::Kinematic => {
+                if self.mass != 0.0 || self.inv_mass != 0.0 || self.inertia != 0.0 || self.inv_inertia != 0.0 {
+                    return Err(PhysicsError::InvalidMass);
+                }
+            }
+            BodyType::Dynamic => {
+                if self.mass <= 0.0 || self.inv_mass <= 0.0 {
+                    return Err(PhysicsError::InvalidMass);
+                }
+                let expected = 1.0 / self.mass;
+                let tol = 1e-9 * self.inv_mass.max(1.0);
+                if !expected.is_finite() || (self.inv_mass - expected).abs() > tol {
+                    return Err(PhysicsError::InvalidMass);
+                }
+                if self.lock_rotation {
+                    if self.inertia != 0.0 || self.inv_inertia != 0.0 {
+                        return Err(PhysicsError::InvalidMass);
+                    }
+                } else {
+                    if self.inertia <= 0.0 || self.inv_inertia <= 0.0 {
+                        return Err(PhysicsError::InvalidMass);
+                    }
+                    let expected = 1.0 / self.inertia;
+                    let tol = 1e-9 * self.inv_inertia.max(1.0);
+                    if !expected.is_finite() || (self.inv_inertia - expected).abs() > tol {
+                        return Err(PhysicsError::InvalidMass);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -420,13 +575,94 @@ pub struct RigidBody {
 impl RigidBody {
     /// Construct and validate a [`RigidBody`] from `id` and `desc`.
     pub fn from_desc(id: BodyId, desc: RigidBodyDesc) -> Result<Self, PhysicsError> {
-        let _ = (id, desc);
-        todo!("implemented by P04")
+        desc.shape.validate()?;
+        desc.pose.validate()?;
+        desc.material.validate()?;
+        if !(desc.linear_velocity.is_finite()
+            && desc.angular_velocity.is_finite()
+            && desc.gravity_scale.is_finite()
+            && desc.linear_damping.is_finite()
+            && desc.angular_damping.is_finite())
+        {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if desc.linear_damping < 0.0 || desc.angular_damping < 0.0 {
+            return Err(PhysicsError::InvalidDamping);
+        }
+
+        let (mass, linear_velocity, angular_velocity, can_sleep) = match desc.body_type {
+            BodyType::Static => (MassProperties::ZERO, Vec2::ZERO, 0.0, false),
+            BodyType::Kinematic => (
+                MassProperties::ZERO,
+                desc.linear_velocity.canonical_zero(),
+                canonical_f64(desc.angular_velocity),
+                false,
+            ),
+            BodyType::Dynamic => {
+                let mass = match desc.mass_override {
+                    Some(override_mass) => {
+                        override_mass.validate_for(BodyType::Dynamic)?;
+                        override_mass.canonical_zero()
+                    }
+                    None => MassProperties::from_shape(desc.shape, desc.material.density, desc.lock_rotation)?,
+                };
+                (mass, desc.linear_velocity.canonical_zero(), canonical_f64(desc.angular_velocity), desc.can_sleep)
+            }
+        };
+
+        let mut body = Self {
+            id,
+            body_type: desc.body_type,
+            shape: canonical_shape(desc.shape),
+            pose: canonical_pose(desc.pose)?,
+            linear_velocity,
+            angular_velocity,
+            force: Vec2::ZERO,
+            torque: 0.0,
+            material: canonical_material(desc.material),
+            mass,
+            linear_damping: canonical_f64(desc.linear_damping),
+            angular_damping: canonical_f64(desc.angular_damping),
+            gravity_scale: canonical_f64(desc.gravity_scale),
+            can_sleep,
+            sleeping: false,
+            sleep_timer: 0.0,
+            filter: desc.filter,
+            kind: desc.kind,
+            enabled: desc.enabled,
+            user_data: desc.user_data,
+        };
+        if desc.sleeping && body.can_sleep {
+            body.put_to_sleep();
+        }
+        Ok(body)
     }
 
     /// Validate all fields of this rigid body (used on construction and snapshot restore).
     pub fn validate(&self) -> Result<(), PhysicsError> {
-        todo!("implemented by P04")
+        self.shape.validate()?;
+        self.pose.validate()?;
+        self.material.validate()?;
+        self.mass.validate_for(self.body_type)?;
+        if !(self.linear_velocity.is_finite()
+            && self.angular_velocity.is_finite()
+            && self.force.is_finite()
+            && self.torque.is_finite()
+            && self.gravity_scale.is_finite()
+            && self.linear_damping.is_finite()
+            && self.angular_damping.is_finite()
+            && self.sleep_timer.is_finite())
+        {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if self.linear_damping < 0.0 || self.angular_damping < 0.0 {
+            return Err(PhysicsError::InvalidDamping);
+        }
+        let invalid_sleep = self.sleeping && (self.body_type != BodyType::Dynamic || !self.can_sleep);
+        if self.sleep_timer < 0.0 || invalid_sleep {
+            return Err(PhysicsError::InvalidSnapshot(SnapshotErrorKind::InvalidBodyState));
+        }
+        Ok(())
     }
 
     /// Project this rigid body into the corresponding [`Collider`] for spatial queries.
@@ -455,32 +691,111 @@ impl RigidBody {
 
     /// Accumulate a force applied at the body's center of mass (dynamic bodies only).
     pub fn apply_force(&mut self, force: Vec2) -> Result<(), PhysicsError> {
-        let _ = force;
-        todo!("implemented by P04")
+        if !force.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if self.body_type != BodyType::Dynamic || !self.enabled {
+            return Ok(());
+        }
+        let next_force = (self.force + force).canonical_zero();
+        if !next_force.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if force != Vec2::ZERO {
+            self.wake();
+        }
+        self.force = next_force;
+        Ok(())
     }
 
     /// Accumulate a force applied at a world-space point, inducing both linear force and torque.
     pub fn apply_force_at_point(&mut self, force: Vec2, world_point: Vec2) -> Result<(), PhysicsError> {
-        let _ = (force, world_point);
-        todo!("implemented by P04")
+        if !(force.is_finite() && world_point.is_finite()) {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if self.body_type != BodyType::Dynamic || !self.enabled {
+            return Ok(());
+        }
+        let next_force = (self.force + force).canonical_zero();
+        let next_torque = if self.mass.lock_rotation {
+            canonical_f64(self.torque)
+        } else {
+            let r = world_point - self.pose.translation;
+            canonical_f64(self.torque + r.perp_dot(force))
+        };
+        if !(next_force.is_finite() && next_torque.is_finite()) {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if force != Vec2::ZERO {
+            self.wake();
+        }
+        self.force = next_force;
+        self.torque = next_torque;
+        Ok(())
     }
 
     /// Accumulate a scalar 2D torque about the body center (dynamic bodies only).
     pub fn apply_torque(&mut self, torque: f64) -> Result<(), PhysicsError> {
-        let _ = torque;
-        todo!("implemented by P04")
+        if !torque.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if self.body_type != BodyType::Dynamic || !self.enabled || self.mass.lock_rotation {
+            return Ok(());
+        }
+        let next_torque = canonical_f64(self.torque + torque);
+        if !next_torque.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if torque != 0.0 {
+            self.wake();
+        }
+        self.torque = next_torque;
+        Ok(())
     }
 
     /// Apply an immediate linear impulse at the body's center of mass (dynamic bodies only).
     pub fn apply_impulse(&mut self, impulse: Vec2) -> Result<(), PhysicsError> {
-        let _ = impulse;
-        todo!("implemented by P04")
+        if !impulse.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if self.body_type != BodyType::Dynamic || !self.enabled {
+            return Ok(());
+        }
+        let next_vel = (self.linear_velocity + impulse * self.mass.inv_mass).canonical_zero();
+        if !next_vel.is_finite() {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if impulse != Vec2::ZERO {
+            self.wake();
+        }
+        self.linear_velocity = next_vel;
+        Ok(())
     }
 
     /// Apply an immediate impulse at a world-space point, changing linear and angular velocities.
     pub fn apply_impulse_at_point(&mut self, impulse: Vec2, world_point: Vec2) -> Result<(), PhysicsError> {
-        let _ = (impulse, world_point);
-        todo!("implemented by P04")
+        if !(impulse.is_finite() && world_point.is_finite()) {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if self.body_type != BodyType::Dynamic || !self.enabled {
+            return Ok(());
+        }
+        let next_lin = (self.linear_velocity + impulse * self.mass.inv_mass).canonical_zero();
+        let next_ang = if self.mass.lock_rotation {
+            canonical_f64(self.angular_velocity)
+        } else {
+            let r = world_point - self.pose.translation;
+            canonical_f64(self.angular_velocity + r.perp_dot(impulse) * self.mass.inv_inertia)
+        };
+        if !(next_lin.is_finite() && next_ang.is_finite()) {
+            return Err(PhysicsError::NonFiniteValue);
+        }
+        if impulse != Vec2::ZERO {
+            self.wake();
+        }
+        self.linear_velocity = next_lin;
+        self.angular_velocity = next_ang;
+        Ok(())
     }
 
     /// Zero accumulated force and torque.
@@ -523,13 +838,211 @@ impl RigidBody {
         max_linear_speed: f64,
         max_angular_speed: f64,
     ) {
-        let _ = (gravity, dt, max_linear_speed, max_angular_speed);
-        todo!("implemented by P04")
+        if !self.is_awake_dynamic() {
+            return;
+        }
+        let accel = gravity * self.gravity_scale + self.force * self.mass.inv_mass;
+        self.linear_velocity += accel * dt;
+        if self.mass.lock_rotation {
+            self.angular_velocity = 0.0;
+        } else {
+            self.angular_velocity += self.torque * self.mass.inv_inertia * dt;
+        }
+
+        let lin_factor = 1.0 / (1.0 + self.linear_damping * dt);
+        let ang_factor = 1.0 / (1.0 + self.angular_damping * dt);
+        self.linear_velocity *= lin_factor;
+        self.angular_velocity *= ang_factor;
+
+        let speed_sq = self.linear_velocity.length_squared();
+        let max_speed_sq = max_linear_speed * max_linear_speed;
+        if speed_sq > max_speed_sq {
+            if speed_sq.is_finite() {
+                let speed = speed_sq.sqrt();
+                if speed > 0.0 {
+                    self.linear_velocity *= max_linear_speed / speed;
+                }
+            } else {
+                let max_comp = self.linear_velocity.x.abs().max(self.linear_velocity.y.abs());
+                if let Some(dir) = (self.linear_velocity / max_comp).try_normalize() {
+                    self.linear_velocity = dir * max_linear_speed;
+                }
+            }
+        }
+        self.angular_velocity = self.angular_velocity.clamp(-max_angular_speed, max_angular_speed);
+
+        self.linear_velocity = self.linear_velocity.canonical_zero();
+        self.angular_velocity = canonical_f64(self.angular_velocity);
+        self.force = Vec2::ZERO;
+        self.torque = 0.0;
     }
 
     /// Integrate pose over `dt` using deterministic trigonometry (dynamic and kinematic bodies).
     pub(crate) fn integrate_pose(&mut self, dt: f64) {
-        let _ = dt;
-        todo!("implemented by P04")
+        if !self.enabled {
+            return;
+        }
+        let can_rotate = match self.body_type {
+            BodyType::Static => return,
+            BodyType::Kinematic => true,
+            BodyType::Dynamic if self.sleeping => return,
+            BodyType::Dynamic => !self.mass.lock_rotation,
+        };
+        self.pose.translation = (self.pose.translation + self.linear_velocity * dt).canonical_zero();
+        if can_rotate && self.angular_velocity != 0.0 {
+            let delta = self.angular_velocity * dt;
+            if let Ok(next_rot) = self.pose.rotation.rotate_delta(delta) {
+                self.pose.rotation = next_rot;
+            }
+        }
+    }
+}
+
+fn canonical_material(mat: Material) -> Material {
+    Material {
+        friction: canonical_f64(mat.friction),
+        static_friction: canonical_f64(mat.static_friction),
+        restitution: canonical_f64(mat.restitution),
+        density: canonical_f64(mat.density),
+        friction_combine: mat.friction_combine,
+        restitution_combine: mat.restitution_combine,
+    }
+}
+
+fn canonical_shape(shape: Shape) -> Shape {
+    match shape {
+        Shape::Circle { radius } => Shape::Circle { radius: canonical_f64(radius) },
+        Shape::Box { half_extents } => Shape::Box { half_extents: half_extents.canonical_zero() },
+        Shape::Capsule { a, b, radius } => {
+            Shape::Capsule { a: a.canonical_zero(), b: b.canonical_zero(), radius: canonical_f64(radius) }
+        }
+        Shape::Segment { a, b } => Shape::Segment { a: a.canonical_zero(), b: b.canonical_zero() },
+    }
+}
+
+fn canonical_pose(pose: Pose2) -> Result<Pose2, PhysicsError> {
+    let rotation = if pose.rotation.cos() == 0.0 || pose.rotation.sin() == 0.0 {
+        Rot2::from_cos_sin(canonical_f64(pose.rotation.cos()), canonical_f64(pose.rotation.sin()))?
+    } else {
+        pose.rotation
+    };
+    Ok(Pose2::new(pose.translation.canonical_zero(), rotation))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_close(actual: f64, expected: f64, tol: f64) {
+        let err = (actual - expected).abs();
+        assert!(err <= tol, "expected {expected}, got {actual} (err={err}, tol={tol})");
+    }
+
+    #[test]
+    fn integrate_free_fall_symplectic_euler() {
+        let shape = Shape::circle(1.0).unwrap();
+        let desc = RigidBodyDesc::dynamic(shape, Pose2::from_xy(2.0, 10.0));
+        let mut body = RigidBody::from_desc(BodyId::new(1), desc).unwrap();
+        let gravity = Vec2::new(0.0, -10.0);
+        let dt = 0.02;
+        let steps = 50_u32;
+        for _ in 0..steps {
+            body.integrate_velocities(gravity, dt, 1000.0, 50.0);
+            body.integrate_pose(dt);
+        }
+        let n = f64::from(steps);
+        let expected_vy = -10.0 * n * dt;
+        let expected_y = 10.0 + (-10.0) * dt * dt * n * (n + 1.0) * 0.5;
+        assert_close(body.linear_velocity.x, 0.0, 1e-15);
+        assert_close(body.linear_velocity.y, expected_vy, 1e-12);
+        assert_close(body.pose.translation.x, 2.0, 1e-15);
+        assert_close(body.pose.translation.y, expected_y, 1e-12);
+        assert_eq!(body.force, Vec2::ZERO);
+        assert_eq!(body.torque, 0.0);
+    }
+
+    #[test]
+    fn integrate_damping_and_speed_clamping() {
+        let shape = Shape::box_half_extents(Vec2::new(1.0, 0.5)).unwrap();
+        let desc = RigidBodyDesc::dynamic(shape, Pose2::IDENTITY)
+            .with_velocity(Vec2::new(12.0, -6.0), 8.0)
+            .with_damping(500.0, 200.0);
+        let mut body = RigidBody::from_desc(BodyId::new(2), desc).unwrap();
+        let dt = 1.0;
+        let mut prev_vx = body.linear_velocity.x;
+        let mut prev_vy = body.linear_velocity.y;
+        let mut prev_ang = body.angular_velocity;
+        for _ in 0..20 {
+            body.integrate_velocities(Vec2::ZERO, dt, 1000.0, 50.0);
+            assert!(body.linear_velocity.x > 0.0 && body.linear_velocity.x < prev_vx);
+            assert!(body.linear_velocity.y < 0.0 && body.linear_velocity.y > prev_vy);
+            assert!(body.angular_velocity > 0.0 && body.angular_velocity < prev_ang);
+            prev_vx = body.linear_velocity.x;
+            prev_vy = body.linear_velocity.y;
+            prev_ang = body.angular_velocity;
+        }
+
+        let fast_desc = RigidBodyDesc::dynamic(shape, Pose2::IDENTITY).with_velocity(Vec2::new(300.0, 400.0), -80.0);
+        let mut fast = RigidBody::from_desc(BodyId::new(3), fast_desc).unwrap();
+        fast.integrate_velocities(Vec2::ZERO, 0.02, 50.0, 12.0);
+        assert_close(fast.linear_velocity.x, 30.0, 1e-12);
+        assert_close(fast.linear_velocity.y, 40.0, 1e-12);
+        assert_close(fast.angular_velocity, -12.0, 1e-12);
+
+        // Overflow-safe speed clamp when speed_sq overflows f64.
+        let huge_desc = RigidBodyDesc::dynamic(shape, Pose2::IDENTITY).with_velocity(Vec2::new(3e200, 4e200), 0.0);
+        let mut huge = RigidBody::from_desc(BodyId::new(4), huge_desc).unwrap();
+        huge.integrate_velocities(Vec2::ZERO, 0.02, 50.0, 12.0);
+        assert_close(huge.linear_velocity.x, 30.0, 1e-11);
+        assert_close(huge.linear_velocity.y, 40.0, 1e-11);
+    }
+
+    #[test]
+    fn integrate_guards_static_kinematic_sleeping_locked_and_disabled() {
+        let shape = Shape::circle(0.5).unwrap();
+        let static_desc = RigidBodyDesc::static_body(shape, Pose2::from_xy(1.0, 2.0));
+        let mut static_body = RigidBody::from_desc(BodyId::new(10), static_desc).unwrap();
+        static_body.integrate_velocities(Vec2::new(0.0, -9.81), 0.1, 100.0, 10.0);
+        static_body.integrate_pose(0.1);
+        assert_eq!(static_body.pose, Pose2::from_xy(1.0, 2.0));
+        assert_eq!(static_body.linear_velocity, Vec2::ZERO);
+
+        let kin_desc = RigidBodyDesc::kinematic(shape, Pose2::IDENTITY)
+            .with_velocity(Vec2::new(3.0, -4.0), 0.5)
+            .with_damping(10.0, 10.0);
+        let mut kin = RigidBody::from_desc(BodyId::new(11), kin_desc).unwrap();
+        kin.integrate_velocities(Vec2::new(0.0, -9.81), 0.2, 1.0, 0.1);
+        assert_eq!(kin.linear_velocity, Vec2::new(3.0, -4.0));
+        assert_eq!(kin.angular_velocity, 0.5);
+        kin.integrate_pose(0.2);
+        assert_close(kin.pose.translation.x, 0.6, 1e-12);
+        assert_close(kin.pose.translation.y, -0.8, 1e-12);
+        assert_close(kin.pose.rotation.angle_radians(), 0.1, 1e-12);
+
+        let locked_desc = RigidBodyDesc::dynamic(shape, Pose2::IDENTITY)
+            .with_lock_rotation(true)
+            .with_velocity(Vec2::new(1.0, 0.0), 5.0);
+        let mut locked = RigidBody::from_desc(BodyId::new(12), locked_desc).unwrap();
+        locked.integrate_velocities(Vec2::ZERO, 0.1, 100.0, 10.0);
+        assert_eq!(locked.angular_velocity, 0.0);
+        locked.integrate_pose(0.1);
+        assert_eq!(locked.pose.rotation, Rot2::IDENTITY);
+        assert_close(locked.pose.translation.x, 0.1, 1e-12);
+
+        let sleep_desc = RigidBodyDesc::dynamic(shape, Pose2::from_xy(5.0, 5.0)).with_sleeping(true);
+        let mut sleeping = RigidBody::from_desc(BodyId::new(13), sleep_desc).unwrap();
+        sleeping.integrate_velocities(Vec2::new(0.0, -9.81), 0.1, 100.0, 10.0);
+        sleeping.integrate_pose(0.1);
+        assert_eq!(sleeping.pose, Pose2::from_xy(5.0, 5.0));
+        assert_eq!(sleeping.linear_velocity, Vec2::ZERO);
+
+        let disabled_desc = RigidBodyDesc::dynamic(shape, Pose2::from_xy(7.0, 8.0))
+            .with_velocity(Vec2::new(2.0, 3.0), 1.0)
+            .with_enabled(false);
+        let mut disabled = RigidBody::from_desc(BodyId::new(14), disabled_desc).unwrap();
+        disabled.integrate_velocities(Vec2::new(0.0, -9.81), 0.1, 100.0, 10.0);
+        disabled.integrate_pose(0.1);
+        assert_eq!(disabled.pose, Pose2::from_xy(7.0, 8.0));
+        assert_eq!(disabled.linear_velocity, Vec2::new(2.0, 3.0));
     }
 }
