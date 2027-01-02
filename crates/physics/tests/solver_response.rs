@@ -310,6 +310,64 @@ fn static_friction_holds_box_on_shallow_incline_while_low_friction_slides() {
 }
 
 #[test]
+fn static_friction_prevents_horizontal_creep_under_sustained_subthreshold_force() {
+    let solver = SolverConfig { allow_sleep: false, ..SolverConfig::default() };
+    let mat = Material::new(0.4, 0.0, 1.0)
+        .unwrap()
+        .with_static_friction(0.8)
+        .unwrap()
+        .with_combine_rules(CombineRule::Average, CombineRule::Average);
+    let floor_shape = Shape::box_half_extents(Vec2::new(20.0, 0.5)).unwrap();
+    let box_shape = Shape::box_half_extents(Vec2::new(0.5, 0.5)).unwrap();
+    let mass = MassProperties::from_mass_and_shape(box_shape, 1.0, true).unwrap();
+
+    // 1 kg box under g = -10 and mu_s = 0.8 has static friction threshold 8.0 N.
+    // Sustained 4.0 N horizontal force across 40 fixed ticks must yield zero horizontal creep.
+    let mut stuck = PhysicsWorld::new(Vec2::new(0.0, -10.0), DEFAULT_CELL_SIZE, solver).unwrap();
+    stuck
+        .insert_body(
+            BodyId::new(1),
+            RigidBodyDesc::static_body(floor_shape, Pose2::from_xy(0.0, -0.5)).with_material(mat),
+        )
+        .unwrap();
+    stuck
+        .insert_body(
+            BodyId::new(2),
+            RigidBodyDesc::dynamic(box_shape, Pose2::from_xy(0.0, 0.5))
+                .with_material(mat)
+                .with_mass_properties(mass)
+                .with_can_sleep(false),
+        )
+        .unwrap();
+
+    for _ in 0..40 {
+        stuck.apply_force(BodyId::new(2), Vec2::new(4.0, 0.0)).unwrap();
+        let report = stuck.step_fixed().unwrap();
+        assert_canonical_event_order(&report);
+    }
+    let stuck_box = stuck.body(BodyId::new(2)).unwrap();
+    assert!(
+        stuck_box.pose.translation.x.abs() < 1e-12,
+        "sub-threshold horizontal force must not creep: dx={}",
+        stuck_box.pose.translation.x
+    );
+    assert_vec2_close(stuck_box.linear_velocity, Vec2::ZERO, 1e-12);
+
+    // Sustained 12.0 N (> 8.0 N threshold) must break static friction and accelerate clearly.
+    for _ in 0..40 {
+        stuck.apply_force(BodyId::new(2), Vec2::new(12.0, 0.0)).unwrap();
+        stuck.step_fixed().unwrap();
+    }
+    let pushed_box = stuck.body(BodyId::new(2)).unwrap();
+    assert!(
+        pushed_box.pose.translation.x > 1.5,
+        "super-threshold horizontal force must slide clearly: dx={}",
+        pushed_box.pose.translation.x
+    );
+    assert!(pushed_box.linear_velocity.x > 3.0);
+}
+
+#[test]
 fn kinetic_friction_decelerates_sliding_box_cleanly_to_full_rest() {
     let gravity = Vec2::new(0.0, -9.81);
     let mu_k = 0.3;

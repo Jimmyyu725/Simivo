@@ -425,9 +425,7 @@ impl PhysicsWorld {
                 body.wake();
             }
         }
-        if body_type != BodyType::Static && (linear_velocity != Vec2::ZERO || angular_velocity != 0.0) {
-            self.wake_sleepers_around(id, body_aabb);
-        }
+        self.wake_sleepers_around(id, body_aabb);
         Ok(())
     }
 
@@ -622,50 +620,20 @@ impl PhysicsWorld {
         let next_tick = self.tick.checked_add(1).ok_or(PhysicsError::SlotExhausted)?;
         self.tick = next_tick;
 
-        // Phase 1: wake propagation before integration.
+        // Phase 1: wake propagation before contact detection.
         self.wake_before_integration();
 
-        // Phase 2: velocity integration in ascending BodyId order.
-        for body in self.bodies.values_mut() {
-            body.integrate_velocities(self.gravity, dt, self.solver.max_linear_speed, self.solver.max_angular_speed);
-        }
-
-        // Phase 3: predicted pose integration and broadphase synchronization.
-        for (&id, body) in &mut self.bodies {
-            let old_pose = body.pose;
-            body.integrate_pose(dt);
-            if !poses_bit_equal(old_pose, body.pose) {
-                let _ = self.collision.set_pose(id.to_collider_id(), body.pose);
-            }
-        }
-
-        // Phase 4: broadphase pair detection, narrowphase manifolds, sensors, and island wake.
-        let overlapping = self.collision.overlapping_pairs(true);
+        // Phase 2: broadphase + narrowphase solid contact detection at current poses,
+        // support-loss wake, and contact-island wake propagation (standard semi-implicit Euler
+        // ordering so resting bodies experience zero per-step static-friction creep).
+        let overlapping = self.collision.overlapping_pairs(false);
         let mut contacts: Vec<SolverContact> = Vec::new();
-        let mut current_sensors: BTreeSet<(BodyId, BodyId)> = BTreeSet::new();
-
         for pair in overlapping {
             let a = BodyId::from_collider_id(pair.a);
             let b = BodyId::from_collider_id(pair.b);
             let (Some(body_a), Some(body_b)) = (self.bodies.get(&a), self.bodies.get(&b)) else {
                 continue;
             };
-            match (body_a.kind, body_b.kind) {
-                (ColliderKind::Sensor, ColliderKind::Sensor) => {
-                    current_sensors.insert((a, b));
-                    current_sensors.insert((b, a));
-                    continue;
-                }
-                (ColliderKind::Sensor, ColliderKind::Solid) => {
-                    current_sensors.insert((a, b));
-                    continue;
-                }
-                (ColliderKind::Solid, ColliderKind::Sensor) => {
-                    current_sensors.insert((b, a));
-                    continue;
-                }
-                (ColliderKind::Solid, ColliderKind::Solid) => {}
-            }
             if body_a.body_type == BodyType::Static && body_b.body_type == BodyType::Static {
                 continue;
             }
@@ -694,10 +662,15 @@ impl PhysicsWorld {
             }
         }
 
-        // Fixed-point wake propagation across detected solid contact islands.
+        // Fixed-point wake propagation across detected solid contact islands before integration.
         self.propagate_contact_wakes(&contacts);
 
-        // Phase 5: sequential impulse velocity solve + defensive speed re-clamp.
+        // Phase 3: velocity integration in ascending BodyId order.
+        for body in self.bodies.values_mut() {
+            body.integrate_velocities(self.gravity, dt, self.solver.max_linear_speed, self.solver.max_angular_speed);
+        }
+
+        // Phase 4: sequential impulse velocity solve + defensive speed re-clamp.
         let impulses = crate::solver::solve_velocities(&mut self.bodies, &contacts, self.solver);
         let max_lin = self.solver.max_linear_speed;
         let max_ang = self.solver.max_angular_speed;
@@ -722,6 +695,15 @@ impl PhysicsWorld {
             body.angular_velocity = canonical_f64(body.angular_velocity.clamp(-max_ang, max_ang));
         }
 
+        // Phase 5: pose integration using constraint-solved velocities and broadphase sync.
+        for (&id, body) in &mut self.bodies {
+            let old_pose = body.pose;
+            body.integrate_pose(dt);
+            if !poses_bit_equal(old_pose, body.pose) {
+                let _ = self.collision.set_pose(id.to_collider_id(), body.pose);
+            }
+        }
+
         // Phase 6: positional stabilization and broadphase re-sync.
         crate::solver::solve_positions(&mut self.bodies, &contacts, self.solver);
         for (&id, body) in &self.bodies {
@@ -738,7 +720,8 @@ impl PhysicsWorld {
         // Phase 7: island-consistent sleep state update.
         self.update_sleep_states(&contacts, dt);
 
-        // Phase 8: canonical collision and sensor event diffing.
+        // Phase 8: post-step sensor overlap detection and canonical collision/sensor event diffing.
+        let current_sensors = self.collect_sensor_overlaps();
         let (collision_events, sensor_events) = crate::solver::diff_events(
             &self.bodies,
             &contacts,
@@ -1002,6 +985,33 @@ impl PhysicsWorld {
         }
     }
 
+    fn collect_sensor_overlaps(&self) -> BTreeSet<(BodyId, BodyId)> {
+        let mut current_sensors = BTreeSet::new();
+        let mut hits = Vec::new();
+        for (&sensor_id, sensor_body) in &self.bodies {
+            if !sensor_body.enabled || sensor_body.kind != ColliderKind::Sensor {
+                continue;
+            }
+            let filter = QueryFilter {
+                mask: sensor_body.filter.mask,
+                querier_layers: Some(sensor_body.filter.membership),
+                include_solids: true,
+                include_sensors: true,
+                exclude: Some(sensor_id.to_collider_id()),
+                exclude_handle: None,
+            };
+            if self.collision.query_shape_into(sensor_body.shape, sensor_body.pose, filter, &mut hits).is_ok() {
+                for hit in &hits {
+                    let other_id = BodyId::from_collider_id(hit.collider);
+                    if self.bodies.contains_key(&other_id) {
+                        current_sensors.insert((sensor_id, other_id));
+                    }
+                }
+            }
+        }
+        current_sensors
+    }
+
     fn wake_before_integration(&mut self) {
         if !self.solver.allow_sleep {
             for body in self.bodies.values_mut() {
@@ -1142,15 +1152,15 @@ impl PhysicsWorld {
                     adj.entry(contact.a).or_default().push(contact.b);
                     adj.entry(contact.b).or_default().push(contact.a);
                 }
-                (BodyType::Dynamic, BodyType::Kinematic) => {
-                    if body_b.linear_velocity != Vec2::ZERO || body_b.angular_velocity != 0.0 {
-                        blocked_by_kinematic.insert(contact.a);
-                    }
+                (BodyType::Dynamic, BodyType::Kinematic)
+                    if body_b.linear_velocity != Vec2::ZERO || body_b.angular_velocity != 0.0 =>
+                {
+                    blocked_by_kinematic.insert(contact.a);
                 }
-                (BodyType::Kinematic, BodyType::Dynamic) => {
-                    if body_a.linear_velocity != Vec2::ZERO || body_a.angular_velocity != 0.0 {
-                        blocked_by_kinematic.insert(contact.b);
-                    }
+                (BodyType::Kinematic, BodyType::Dynamic)
+                    if body_a.linear_velocity != Vec2::ZERO || body_a.angular_velocity != 0.0 =>
+                {
+                    blocked_by_kinematic.insert(contact.b);
                 }
                 _ => {}
             }
