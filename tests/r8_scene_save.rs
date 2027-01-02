@@ -91,14 +91,9 @@ fn format_header_json(
     extra_json_field: Option<&str>,
 ) -> String {
     let extra = extra_json_field.map_or_else(String::new, |f| format!(",{f}"));
-    format!(concat!(
-        "{{\"magic\":\"{magic}\",\"envelope_version\":{envelope_version},",
-        "\"schema_id\":\"{schema_id}\",\"schema_version\":{schema_version},",
-        "\"rules_version\":\"{rules_version}\",\"scene_id\":\"{scene}\",",
-        "\"world_generation\":{world_generation},\"saved_tick\":{saved_tick},",
-        "\"step_ns\":{step_ns},\"seed\":{seed},",
-        "\"payload_bytes\":{payload_bytes},\"payload_sha256\":\"{payload_sha256}\"{extra}}}"
-    ))
+    format!(
+        "{{\"magic\":\"{magic}\",\"envelope_version\":{envelope_version},\"schema_id\":\"{schema_id}\",\"schema_version\":{schema_version},\"rules_version\":\"{rules_version}\",\"scene_id\":\"{scene}\",\"world_generation\":{world_generation},\"saved_tick\":{saved_tick},\"step_ns\":{step_ns},\"seed\":{seed},\"payload_bytes\":{payload_bytes},\"payload_sha256\":\"{payload_sha256}\"{extra}}}"
+    )
 }
 
 fn fnv1a_init() -> u64 {
@@ -783,19 +778,19 @@ fn scene_queue_bounded_capacity_and_stale_generation_isolation() {
         Err(SceneError::QueueCapacityExceeded { max_entries: 3 })
     );
 
-    // Matching drain preserves strict FIFO order.
+    // Matching drain preserves strict FIFO order. The 2 prior stale pushes already incremented discarded_stale_total.
     assert_eq!(queue.drain_for_generation(SceneGeneration::new(2)), vec![10, 20, 30]);
     assert!(queue.is_empty());
-    assert_eq!(queue.discarded_stale_total(), 0);
+    assert_eq!(queue.discarded_stale_total(), 2);
 
-    // Refill under gen 2, then drain under gen 3 -> auto-discards all stale entries with zero cross-scene leak!
+    // Refill under gen 2, then drain under gen 3 -> auto-discards 3 stale entries (2 + 3 = 5) with zero leak!
     queue.push_for_generation(SceneGeneration::new(2), 101).unwrap();
     queue.push_for_generation(SceneGeneration::new(2), 102).unwrap();
     queue.push_for_generation(SceneGeneration::new(2), 103).unwrap();
     let leaked = queue.drain_for_generation(SceneGeneration::new(3));
     assert!(leaked.is_empty(), "stale items must never leak into a newer generation");
     assert!(queue.is_empty());
-    assert_eq!(queue.discarded_stale_total(), 3);
+    assert_eq!(queue.discarded_stale_total(), 5);
 
     // reset_for_generation rejects non-increasing generation, accepts strictly newer generation.
     queue.push_for_generation(SceneGeneration::new(2), 201).unwrap();
@@ -813,6 +808,7 @@ fn scene_queue_bounded_capacity_and_stale_generation_isolation() {
     let dropped = queue.reset_for_generation(SceneGeneration::new(5)).unwrap();
     assert_eq!(dropped, 2);
     assert!(queue.is_empty());
+    assert_eq!(queue.discarded_stale_total(), 7);
     assert_eq!(queue.scene_generation(), SceneGeneration::new(5));
     assert_eq!(
         queue.push_for_generation(SceneGeneration::new(2), 300),
@@ -993,10 +989,13 @@ fn save_atomic_file_roundtrip_temp_cleanup_and_failure_preservation() {
     assert_eq!(still_v1.payload, clock_v1);
     assert_eq!(dir.file_names(), vec!["slot01.simsave"]);
 
-    // Failure case B: write_save_atomic to a non-existent parent directory returns Io error and leaves no temps.
-    let missing_parent = dir.path().join("no_such_dir").join("slot.simsave");
-    assert!(matches!(write_save_atomic(&missing_parent, &raw_bytes), Err(SaveError::Io { .. })));
+    // Failure case B: write_save_atomic with a regular file as parent fails with Io error and leaves existing save intact.
+    let impossible_parent = save_path.join("child.simsave");
+    assert!(matches!(write_save_atomic(&impossible_parent, &raw_bytes), Err(SaveError::Io { .. })));
     assert_eq!(dir.file_names(), vec!["slot01.simsave"]);
+    let still_v1_after_b: simivo_save::LoadedSave<SimClockState> =
+        load_from_file(&save_path, "simivo.test.io", 1, Some("rules-v1"), None, DEFAULT_MAX_SAVE_BYTES).unwrap();
+    assert_eq!(still_v1_after_b.payload, clock_v1);
 
     // Failure case C: write_save_atomic targeting an existing directory fails rename and cleans up its temp file.
     let subdir = dir.path().join("occupied_dir");
@@ -1475,7 +1474,9 @@ fn save_adversarial_schema_rules_version_and_invalid_header_metadata() {
         assert!(
             matches!(
                 decode_save_raw(&crafted, DEFAULT_MAX_SAVE_BYTES),
-                Err(SaveError::InvalidMeta(_) | SaveError::StaleGeneration { .. })
+                Err(SaveError::InvalidMeta(_)
+                    | SaveError::StaleGeneration { .. }
+                    | SaveError::UnsupportedSchemaVersion { found: 0, .. })
             ),
             "decode_save_raw must reject crafted invalid header {bad:?}"
         );
@@ -2586,11 +2587,12 @@ fn dual_gameplay_scenario_a_tactical_rts_midrun_save_resume_exact_equivalence() 
 
     // Step-by-step digest comparison from T_SNAP through T_END must be 100% bit-for-bit identical!
     assert_eq!(resumed_mgr.active().unwrap().digest(), unbroken_digests[T_SNAP]);
-    for tick in (T_SNAP + 1)..=T_END {
+    for (offset, &expected_digest) in unbroken_digests[(T_SNAP + 1)..=T_END].iter().enumerate() {
+        let tick = T_SNAP + 1 + offset;
         resumed_mgr.active_mut().unwrap().step_one_tick();
         assert_eq!(
             resumed_mgr.active().unwrap().digest(),
-            unbroken_digests[tick],
+            expected_digest,
             "RTS resumed state diverged from unbroken run at tick {tick}"
         );
     }
@@ -2642,7 +2644,7 @@ struct EvacueeGroup {
 
 #[derive(Clone, Debug)]
 enum EvacSceneKind {
-    District(EvacDistrict),
+    District(Box<EvacDistrict>),
     Debrief { final_rescued: u32 },
 }
 
@@ -2930,7 +2932,7 @@ impl SceneInstance<Vec<String>> for EvacSceneKind {
 fn register_evac_scenes(mgr: &mut SceneManager<EvacSceneKind>) {
     mgr.register(
         descriptor("evac/district", EVAC_SCHEMA_ID, EVAC_SCHEMA_VERSION, true),
-        |g| Ok(EvacSceneKind::District(EvacDistrict::new(g, UNIFIED_SEED))),
+        |g| Ok(EvacSceneKind::District(Box::new(EvacDistrict::new(g, UNIFIED_SEED)))),
         0,
     )
     .unwrap();
@@ -3010,7 +3012,7 @@ fn dual_gameplay_scenario_b_evacuation_logistics_pre_and_post_event_save_resume_
             let handle = mgr
                 .restore_instance(
                     &scene_id("evac/district"),
-                    EvacSceneKind::District(district),
+                    EvacSceneKind::District(Box::new(district)),
                     restored_gen,
                     &mut resume_hooks,
                     loaded.header.saved_tick,
@@ -3024,7 +3026,8 @@ fn dual_gameplay_scenario_b_evacuation_logistics_pre_and_post_event_save_resume_
             };
             assert_eq!(d_at_snap.digest(), unbroken_digests[snap_tick]);
 
-            for tick in (snap_tick + 1)..=T_END {
+            for (offset, &expected_digest) in unbroken_digests[(snap_tick + 1)..=T_END].iter().enumerate() {
+                let tick = snap_tick + 1 + offset;
                 let d = match mgr.active_mut().unwrap() {
                     EvacSceneKind::District(d) => d,
                     EvacSceneKind::Debrief { .. } => unreachable!(),
@@ -3032,7 +3035,7 @@ fn dual_gameplay_scenario_b_evacuation_logistics_pre_and_post_event_save_resume_
                 d.step_one_tick();
                 assert_eq!(
                     d.digest(),
-                    unbroken_digests[tick],
+                    expected_digest,
                     "Evacuation resumed from T={snap_tick} diverged from unbroken run at tick {tick}"
                 );
                 if tick == AFTERSHOCK_TICK as usize {
