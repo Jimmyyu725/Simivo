@@ -68,11 +68,12 @@ extension Playground {
         let x = bounds.width - side + 18
         let w = side - 36
         let bar = bounds.height - 49
-        let b = bounds.width * 0.5 - 125
+        let b = bounds.width * 0.5 - 166
         var h = [
             Hit(name: "city", rect: NSRect(x: b, y: 14, width: 80, height: 34)),
-            Hit(name: "battle", rect: NSRect(x: b + 83, y: 14, width: 80, height: 34)),
-            Hit(name: "sandbox", rect: NSRect(x: b + 166, y: 14, width: 84, height: 34)),
+            Hit(name: "battle", rect: NSRect(x: b + 84, y: 14, width: 80, height: 34)),
+            Hit(name: "sandbox", rect: NSRect(x: b + 168, y: 14, width: 80, height: 34)),
+            Hit(name: "evacuation", rect: NSRect(x: b + 252, y: 14, width: 80, height: 34)),
             Hit(name: "population", rect: NSRect(x: bounds.width - 200, y: 14, width: 142, height: 34)),
             Hit(name: "reset", rect: NSRect(x: bounds.width - 49, y: 14, width: 34, height: 34)),
             Hit(name: "pause", rect: NSRect(x: 16, y: bar, width: 83, height: 34)),
@@ -95,8 +96,9 @@ extension Playground {
                 Hit(name: "dense", rect: NSRect(x: x, y: 521, width: w, height: 32)),
             ]
         } else {
-            h.append(Hit(name: "jam", rect: NSRect(x: x, y: 441, width: w, height: 35)))
-            h.append(Hit(name: "clear", rect: NSRect(x: x, y: 484, width: w, height: 33)))
+            let top: CGFloat = config.evacuation ? 462 : 441
+            h.append(Hit(name: "jam", rect: NSRect(x: x, y: top, width: w, height: 35)))
+            h.append(Hit(name: "clear", rect: NSRect(x: x, y: top + 43, width: w, height: 33)))
         }
         return h
     }
@@ -115,7 +117,7 @@ extension Playground {
         icon("square.3.layers.3d", 23, 19, 24, Paint.ink)
         label("Simivo", 62, 11, 175, 19, Paint.text, .bold)
         label("P L A Y G R O U N D", 63, 35, 175, 9, Paint.faint, .semibold)
-        let tabs = NSRect(x: b * 0.5 - 129, y: 10, width: 258, height: 42)
+        let tabs = NSRect(x: b * 0.5 - 170, y: 10, width: 340, height: 42)
         box(tabs, Paint.panel, 12)
         stroke(tabs, Paint.dim.withAlphaComponent(0.45), 12)
         label("实时监测", x, 76, w, 14, Paint.text, .semibold)
@@ -159,23 +161,39 @@ extension Playground {
         rule(x, 326, w)
         label(config.heading, x, 339, 140, 14, Paint.text, .semibold)
         label("T  " + num(info?.tick ?? 0), x + 105, 340, w - 105, 12, Paint.faint, .medium, .right, true)
-        let names = config.battle ? ["我方存活", "可见对手"] : (config.city ? ["行人", "车辆"] : ["移动中", "已排队"])
+        let names =
+            config.battle
+            ? ["我方存活", "可见对手"]
+            : (config.city ? ["行人", "车辆"] : (config.evacuation ? ["救援队", "已撤离"] : ["移动中", "已排队"]))
         let a =
             config.battle
-            ? info?.alive.first ?? 0 : (config.city ? config.count - config.count / 10 : (info?.moving ?? 0))
-        let c = config.battle ? info?.visibleEnemies ?? 0 : (config.city ? config.count / 10 : (info?.queued ?? 0))
+            ? info?.alive.first ?? 0
+            : (config.city
+                ? config.count - config.count / 10
+                : (config.evacuation ? info?.alive.first ?? 0 : (info?.moving ?? 0)))
+        let c =
+            config.battle
+            ? info?.visibleEnemies ?? 0
+            : (config.city
+                ? config.count / 10
+                : (config.evacuation ? info?.arrived ?? 0 : (info?.queued ?? 0)))
         for i in 0...1 {
             let left = x + CGFloat(i) * 122
-            let col = i == 0 ? Paint.mint : (config.battle ? Paint.coral : Paint.gold)
+            let col = i == 0 ? Paint.mint : (config.battle ? Paint.coral : (config.evacuation ? Paint.lime : Paint.gold))
             box(NSRect(x: left, y: 377, width: 7, height: 7), col, 3)
             label(names[i], left + 13, 371, 90, 11, Paint.faint)
             label(num(i == 0 ? a : c), left, 390, 112, 18, col, .semibold, .left, true)
         }
-        pair(
-            config.battle ? "我方交战" : "本步等待",
-            num(config.battle ? info?.engaged.first ?? 0 : (info?.queued ?? 0)), 416)
+        if config.evacuation {
+            pair("受困待援", num(info?.queued ?? 0), 416, (info?.queued ?? 0) > 0 ? Paint.gold : Paint.text)
+            pair("残余路障", num(info?.engaged.first ?? 0), 437)
+        } else {
+            pair(
+                config.battle ? "我方交战" : "本步等待",
+                num(config.battle ? info?.engaged.first ?? 0 : (info?.queued ?? 0)), 416)
+        }
         let end = bounds.height - 65
-        let sy: CGFloat = config.battle ? 562 : 530
+        let sy: CGFloat = config.battle ? 562 : (config.evacuation ? 551 : 530)
         if sy + 34 < end {
             rule(x, sy, w)
             pair("已选择", num(info?.selected ?? 0), sy + 11, Paint.lime)
@@ -184,7 +202,10 @@ extension Playground {
             label(feedback, x, sy + 35, w, 12, feedbackError ? Paint.coral : Paint.faint, .medium)
         }
         if sy + 95 < end {
-            let tips = config.battle ? "右键移动   ·   按住 ⇧ 右键攻击" : "左键框选   ·   右键下达移动指令"
+            let tips =
+                config.battle
+                ? "右键移动   ·   按住 ⇧ 右键攻击"
+                : (config.evacuation ? "左键框选救援队   ·   右键派遣清障/护送" : "左键框选   ·   右键下达移动指令")
             label(tips, x, end - 31, w, 11, Paint.faint)
         }
         label(speedLabel, 230, bar + 7, 60, 14, Paint.text, .semibold, .center, true)
@@ -210,8 +231,12 @@ extension Playground {
                 title = "沙盒"
                 symbol = "square.dashed"
                 active = config.scene == "sandbox"
+            case "evacuation":
+                title = "疏散"
+                symbol = "cross.case"
+                active = config.evacuation
             case "population":
-                title = num(config.count) + "  单位"
+                title = num(config.count) + (config.evacuation ? "  人员" : "  单位")
                 symbol = "chevron.up.chevron.down"
             case "reset": symbol = "arrow.counterclockwise"
             case "pause":
@@ -252,8 +277,11 @@ extension Playground {
                 title = config.dense ? "切换至分散战场" : "切换至密集战场"
                 symbol = "arrow.left.arrow.right"
             case "jam":
-                title = (info?.jam == true) ? "解除拥堵" : "制造拥堵"
-                symbol = "car.2"
+                title =
+                    config.evacuation
+                    ? ((info?.jam == true) ? "解除险情" : "触发余震")
+                    : ((info?.jam == true) ? "解除拥堵" : "制造拥堵")
+                symbol = config.evacuation ? "exclamationmark.triangle" : "car.2"
                 active = info?.jam == true
             case "clear":
                 title = "取消选择"

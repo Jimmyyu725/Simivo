@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use simivo_scenes::{Command, Formation, MAX_BATCH_STEPS, Scenario, Simulation};
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
-use wire::{Heading, XY_MASK, actor_marker, impact_key, marker, motion_word, probe_generations};
+use wire::{Heading, XY_MASK, actor_marker, evacuation_marker, impact_key, marker, motion_word, probe_generations};
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -15,6 +15,7 @@ enum Mode {
     City,
     Battle,
     Sandbox,
+    Evacuation,
 }
 
 fn legacy_wire() -> u8 {
@@ -62,6 +63,10 @@ impl Request {
                 Ok(Scenario::Battle { side: n / 2, dense: self.dense })
             }
             Mode::Sandbox if (1..=1_000_000).contains(&n) => Ok(Scenario::Sandbox { units: n }),
+            Mode::Evacuation if (6..=12_000).contains(&n) => {
+                let rescuers = (n / 6).clamp(2, 2_000);
+                Ok(Scenario::Evacuation { civilians: n - rescuers, rescuers })
+            }
             _ => Err("unsupported scene size".into()),
         }
     }
@@ -76,6 +81,7 @@ fn dispatch(sim: &mut Simulation, intent: &Intent) -> Value {
             target = intent.target;
             Ok(Command::Attack { target: intent.target.unwrap() })
         }
+        "order" if !matches!(sim.scenario(), Scenario::Battle { .. }) => Ok(Command::Move { to: intent.a }),
         "order" | "attack" => {
             let [x, y] = intent.a;
             let range = intent.radius.clamp(0., 96.).powi(2);
@@ -142,6 +148,7 @@ impl Host {
         let s = self.simulation.as_mut().expect("initialized scene");
         let v2 = q.wire == 2;
         let battle = q.scene == Mode::Battle;
+        let evacuation = q.scene == Mode::Evacuation;
         let mut responses = Vec::with_capacity(q.commands.len());
         let apply_start = Instant::now();
         for command in &q.commands {
@@ -169,7 +176,7 @@ impl Host {
             let markers = q.count + s.projectiles().len() + events.len();
             self.points.reserve(markers);
             self.motion.reserve(markers);
-            if battle {
+            if battle || evacuation {
                 self.headings.resize(q.count, Heading::default());
             }
         }
@@ -197,23 +204,23 @@ impl Host {
             for (a, history) in s.actors().iter().zip(s.motion()) {
                 if v2 {
                     debug_assert_eq!(a.id as usize, self.points.len());
-                    let heading = if battle { Some(&mut self.headings[a.id as usize]) } else { None };
+                    let heading = if battle || evacuation { Some(&mut self.headings[a.id as usize]) } else { None };
                     self.motion.push(motion_word(stamp, a, history, heading));
                 }
                 if v2 || a.hp != 0 {
-                    self.points.push(actor_marker(a, battle));
+                    self.points.push(if evacuation { evacuation_marker(a) } else { actor_marker(a, battle) });
                 }
                 if a.hp == 0 {
                     continue;
                 }
                 if a.selected {
                     selected_vehicles += usize::from(a.vehicle);
-                    if !a.vehicle && sample.is_none() {
+                    if (evacuation || !a.vehicle) && sample.is_none() {
                         sample = Some((a.id, a.generation, a.pos));
                     }
                 }
                 let enemy = battle && a.team == 1;
-                alive[usize::from(enemy)] += 1;
+                alive[usize::from((battle || evacuation) && a.team == 1)] += 1;
                 if enemy && a.visible {
                     visible_enemies += 1;
                     let d = (a.pos[0] - center).abs() + (a.pos[1] - center).abs();
@@ -250,13 +257,23 @@ impl Host {
                 return Err("unexpected traffic grid".into());
             }
             self.field.extend(s.queues().iter().map(|&q| q.min(255) as u8));
+        } else if evacuation {
+            if s.evacuation_field().len() != 128 * 128 {
+                return Err("unexpected evacuation grid".into());
+            }
+            self.field.extend_from_slice(s.evacuation_field());
         }
         let hits = if v2 { events.len() } else { legacy_hits.len() };
         let mut header = json!({
             "selectionHash":format!("{:016x}",s.selection_hash()),"sample":sample,"selectedVehicles":selected_vehicles,
             "tick":stamp.tick,"generation":stamp.world_generation,"hash":format!("{:016x}",m.state_hash),
             "steps":q.steps,"simNS":sim_ns,"extent":s.extent(),"count":q.count,
-            "scene":match q.scene{ Mode::Battle=>"battle",Mode::City=>"city",Mode::Sandbox=>"sandbox" },
+            "scene": match q.scene {
+                Mode::Battle => "battle",
+                Mode::City => "city",
+                Mode::Sandbox => "sandbox",
+                Mode::Evacuation => "evacuation",
+            },
             "dense":q.dense,"selected":m.selected,"jam":m.jam,"queued":m.queued,"moving":m.moving,
             "arrived":m.arrived,"engaged":m.engaged,"alive":alive,"markers":self.points.len(),
             "population":population,"field":self.field.len(),"bullets":s.projectiles().len(),
@@ -351,6 +368,24 @@ mod tests {
         q.wire = 2;
         assert!(q.scenario().is_ok());
         q.steps = 9;
+        assert!(q.scenario().is_err());
+    }
+
+    #[test]
+    fn evacuation_limits_and_split_match_scenes_contract() {
+        let mut q: Request = serde_json::from_str(
+            r#"{"wire":2,"scene":"evacuation","count":5,"dense":false,"reset":false,"steps":1,"commands":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(q.scene, Mode::Evacuation);
+        assert!(q.scenario().is_err());
+        q.count = 6;
+        assert_eq!(q.scenario().unwrap(), Scenario::Evacuation { civilians: 4, rescuers: 2 });
+        q.count = 240;
+        assert_eq!(q.scenario().unwrap(), Scenario::Evacuation { civilians: 200, rescuers: 40 });
+        q.count = 12_000;
+        assert_eq!(q.scenario().unwrap(), Scenario::Evacuation { civilians: 10_000, rescuers: 2_000 });
+        q.count = 12_001;
         assert!(q.scenario().is_err());
     }
 }
@@ -482,5 +517,111 @@ mod contracts {
         assert_eq!(paused["hash"], start["hash"]);
         assert_eq!(paused["receipts"][0]["ok"], false);
         assert_eq!(host.process(req(Mode::Battle, 2000, 1)).unwrap()["tick"], 5);
+    }
+
+    #[test]
+    fn evacuation_v2_wire_shape_and_body_layout() {
+        let mut host = Host::default();
+        let q: Request = serde_json::from_str(
+            r#"{"wire":2,"scene":"evacuation","count":240,"dense":false,"reset":false,"steps":4,"commands":[]}"#,
+        )
+        .unwrap();
+        let r = host.process(q).unwrap();
+        assert_eq!(r["wire"], 2);
+        assert_eq!(r["scene"], "evacuation");
+        assert_eq!(r["sceneID"], 4);
+        assert_eq!(r["extent"], 2048.0);
+        assert_eq!(r["tick"], 4);
+        assert_eq!(r["field"], 16384);
+        assert_eq!(r["population"], 240);
+        assert_eq!(r["markers"], 240);
+        assert_eq!(r["bullets"], 0);
+        assert_eq!(r["hits"], 0);
+        assert_eq!(r["visibleEnemies"], 0);
+        assert_eq!(r["enemy"], Value::Null);
+        assert_eq!(r["alive"][0], 40);
+        assert!(r["alive"][1].as_u64().unwrap() <= 200);
+        assert_eq!((host.points[0] >> 24) & 7, 2);
+        assert_eq!(host.points[0] >> 31, 1);
+        let mut body = Vec::new();
+        host.write_body(&mut body).unwrap();
+        let markers = r["markers"].as_u64().unwrap() as usize;
+        let bytes = markers * 4;
+        assert_eq!(body.len(), markers * 4 * 2 + 16384);
+        assert_eq!(&body[..bytes], bytemuck::cast_slice::<_, u8>(&host.points));
+        assert_eq!(&body[bytes..2 * bytes], bytemuck::cast_slice::<_, u8>(&host.motion));
+        assert_eq!(&body[2 * bytes..], host.field.as_slice());
+    }
+
+    #[test]
+    fn evacuation_commands_select_move_jam_and_reject_attack() {
+        let mut host = Host::default();
+        let mut q = Request { wire: 2, ..req(Mode::Evacuation, 240, 2) };
+        q.commands.push(serde_json::from_str(r#"{"id":1,"action":"select","a":[0,0],"b":[2048,2048]}"#).unwrap());
+        q.commands.push(serde_json::from_str(r#"{"id":2,"action":"move","a":[1024,1024]}"#).unwrap());
+        q.commands.push(serde_json::from_str(r#"{"id":3,"action":"jam"}"#).unwrap());
+        q.commands.push(serde_json::from_str(r#"{"id":4,"action":"attack","target":40}"#).unwrap());
+        let r = host.process(q).unwrap();
+        assert_eq!(r["receipts"][0]["ok"], true);
+        assert_eq!(r["receipts"][0]["selected"], 40);
+        assert_eq!(r["receipts"][1]["ok"], true);
+        assert_eq!(r["receipts"][1]["action"], "move");
+        assert_eq!(r["receipts"][1]["affected"], 40);
+        assert_eq!(r["receipts"][2]["ok"], true);
+        assert_eq!(r["receipts"][2]["jamBefore"], false);
+        assert_eq!(r["receipts"][2]["jam"], true);
+        assert_eq!(r["receipts"][3]["ok"], false);
+        assert_eq!(r["receipts"][3]["action"], "attack");
+        assert_eq!(r["selected"], 40);
+        assert_eq!(r["selectedVehicles"], 40);
+        assert!(r["sample"].is_array());
+        assert_eq!(r["sample"][0], 0);
+        assert_eq!(r["jam"], true);
+
+        let mut next = Request { wire: 2, ..req(Mode::Evacuation, 240, 1) };
+        next.commands.push(serde_json::from_str(r#"{"id":5,"action":"jam"}"#).unwrap());
+        next.commands.push(serde_json::from_str(r#"{"id":6,"action":"order","a":[512,512],"radius":96}"#).unwrap());
+        let r2 = host.process(next).unwrap();
+        assert_eq!(r2["receipts"][0]["ok"], true);
+        assert_eq!(r2["receipts"][0]["jamBefore"], true);
+        assert_eq!(r2["receipts"][0]["jam"], false);
+        assert_eq!(r2["receipts"][1]["ok"], true);
+        assert_eq!(r2["receipts"][1]["action"], "move");
+        assert_eq!(r2["receipts"][1]["affected"], 40);
+        assert_eq!(r2["jam"], false);
+    }
+
+    #[test]
+    fn switching_evacuation_and_battle_advances_generation_and_resets_selection() {
+        let mut host = Host::default();
+        let mut evac = Request { wire: 2, ..req(Mode::Evacuation, 240, 1) };
+        evac.commands.push(serde_json::from_str(r#"{"id":1,"action":"select","a":[0,0],"b":[2048,2048]}"#).unwrap());
+        let r1 = host.process(evac).unwrap();
+        assert_eq!(r1["scene"], "evacuation");
+        assert_eq!(r1["generation"], 1);
+        assert_eq!(r1["selected"], 40);
+
+        let r2 = host.process(Request { wire: 2, ..req(Mode::Battle, 256, 1) }).unwrap();
+        assert_eq!(r2["scene"], "battle");
+        assert_eq!(r2["sceneID"], 2);
+        assert_eq!(r2["generation"], 2);
+        assert_eq!(r2["selected"], 0);
+        assert_eq!(r2["field"], 16384);
+
+        let mut select_battle = Request { wire: 2, ..req(Mode::Battle, 256, 1) };
+        select_battle
+            .commands
+            .push(serde_json::from_str(r#"{"id":2,"action":"select","a":[0,0],"b":[2048,2048]}"#).unwrap());
+        let r3 = host.process(select_battle).unwrap();
+        assert_eq!(r3["generation"], 2);
+        assert!(r3["selected"].as_u64().unwrap() > 0);
+
+        let r4 = host.process(Request { wire: 2, ..req(Mode::Evacuation, 240, 1) }).unwrap();
+        assert_eq!(r4["scene"], "evacuation");
+        assert_eq!(r4["sceneID"], 4);
+        assert_eq!(r4["generation"], 3);
+        assert_eq!(r4["selected"], 0);
+        assert_eq!(r4["field"], 16384);
+        assert_eq!(r4["population"], 240);
     }
 }

@@ -1,0 +1,26 @@
+# Standalone Rapier 2D evaluation spike — intentionally isolated from Simivo's root workspace
+# and root Cargo.lock so rigid-body dependencies are not locked into the engine before review.
+[workspace]
+
+[package]
+name = "simivo-rapier-eval"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Standalone Rapier 2D determinism, serialization, and replay evaluation spike for Simivo"
+
+[dependencies]
+# Pinned to the 0.23.1 line (final 0.23 patch):
+# - Preserves the stable 0.22/0.23 PhysicsPipeline::step API (DefaultBroadPhase = BroadPhaseMultiSap,
+#   query_pipeline: Option<&mut QueryPipeline>, nalgebra 0.33, parry2d 0.18, simba 0.9).
+# - Fixes the 0.22.0 SAPLayer.regions serde_json non-string-key serialization failure via
+#   serialize_to_vec_tuple / deserialize_from_vec_tuple, enabling pure serde_json snapshots
+#   without introducing bincode or other extra serialization crates.
+rapier2d = { version = "0.23.1", features = ["enhanced-determinism", "serde-serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"

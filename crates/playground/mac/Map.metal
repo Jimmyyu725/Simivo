@@ -27,7 +27,7 @@ fragment float4 ground(Back in [[stage_in]], constant State &s [[buffer(0)]],dev
         float dots=length((fract(in.position.xy/(18*s.scale))-.5)*18);
         c=float3(.040,.061,.087)+.055*line(dots,.35);
     }else{
-        c=pgGround(p,s.zoom,s.scale,uint(s.mode),g,s.fog>.5,s.jam>.5,s.dense!=0);
+        c=pgGround(p,s.zoom,s.scale,uint(s.mode+.5),g,s.fog>.5,s.jam>.5,s.dense!=0);
     }
     c+=float3(.12,.37,.39)*line(abs(edge),.7*s.scale);
     return float4(c,1.);
@@ -41,6 +41,7 @@ struct Dot {
     float angle;
     float diameter;
     float tank;
+    float mode;
 };
 inline float2 unpackPosition(uint v) {
     return float2(v&4095u,(v>>12)&4095u);
@@ -51,9 +52,10 @@ inline float2 unpackPosition(uint v) {
 inline float4 resolveMotion(uint i,constant State &s,device const uint *items,
     device const uint* motion,device const uchar* grid,device const uint* pair,device const uint* pairMotion) {
     uint packed=items[i],old=motion[i],kind=(packed>>24)&7u;
+    uint mode=uint(s.mode+.5);
 
     bool visible=bool(packed & 0x80000000u);
-    bool unit=kind==2u||kind==3u;
+    bool unit=(kind==2u||kind==3u)&&(mode==1u||(mode==3u&&kind==2u));
     bool actor=i<s.slots;
     uint hp=(packed>>27)&7u;
     bool alive=!actor||hp!=0;
@@ -69,7 +71,7 @@ inline float4 resolveMotion(uint i,constant State &s,device const uint *items,
     // A unit can still be visible while a cell on its previous route has gone dark.
     bool cut=false;
     bool latestCut=false;
-    if(kind==3 && visible && alive) {
+    if(mode==1u && kind==3u && visible && alive) {
         // Test the whole segment against the most recent field. Never advance
         // to a newer endpoint and then backtrack when alpha crosses a fog cell.
         uint2 cell=uint2(base)>>4;
@@ -111,9 +113,10 @@ vertex Dot markers(uint i [[vertex_id]],device const uint* items [[buffer(0)]],
                    device const float4* probes [[buffer(3)]], device const uchar* grid [[buffer(4)]],
                    device const uint* pair [[buffer(5)]],device const uint* pairMotion [[buffer(6)]]) {
     uint packed=items[i],kind=(packed>>24)&7u;
+    uint mode=uint(s.mode+.5);
     bool selected=bool(packed & 0x40000000u);
     bool visible=bool(packed & 0x80000000u);
-    bool unit=kind==2u||kind==3u;
+    bool unit=(kind==2u||kind==3u)&&(mode==1u||(mode==3u&&kind==2u));
     bool actor=i<s.slots;
     uint hp=(packed>>27)&7u;
     bool alive=!actor||hp!=0;
@@ -128,10 +131,24 @@ vertex Dot markers(uint i [[vertex_id]],device const uint* items [[buffer(0)]],
     float2 clip=(at+.5-s.center)*s.zoom*float2(2.,-2.)/s.viewport;
     if(!alive || !visible) clip=float2(4.);
     float z=s.zoom/s.scale;
-    bool tank=unit&&((i%max(1u,s.slots/2))%4u==0);
+    bool tank=(mode==1u)&&unit&&((i%max(1u,s.slots/2))%4u==0);
     float r;
     float4 color;
-    if(kind==0){
+    if(mode==3u){
+        if(kind==2u){
+            r=clamp(z*(selected?11.5:10.5),selected?6.5:5.5,36.);
+            color=float4(.16,.92,.82,1.);
+        }else if(kind==1u){
+            r=clamp(z*4.4,2.9,11.);
+            color=float4(1.,.74,.18,.98);
+        }else if(kind==3u){
+            r=clamp(z*3.6,2.4,9.5);
+            color=float4(.48,.98,.62,.96);
+        }else{
+            r=clamp(z*3.2,2.1,8.5);
+            color=float4(.32,.82,.98,.94);
+        }
+    }else if(kind==0){
         r=clamp(z*2.2,s.crowd>.5?.7:1.85,5.);
         color=float4(.29,.85,.84,s.crowd>.5?.42:.90);
         if(selected){r=clamp(4.5*z,s.crowd>.5?.95:2.25,7.);color=float4(.79,1.,.50,s.crowd>.5?.50:.82);}
@@ -148,14 +165,41 @@ vertex Dot markers(uint i [[vertex_id]],device const uint* items [[buffer(0)]],
     }else{
         color=float4(1.,.66,.28,.98);r=clamp(z*12.,5.,34.);
     }
-    if(kind>=6)r*=s.ack.z;
+    if(mode!=3u && kind>=6)r*=s.ack.z;
     float diameter=max(1.,r*s.scale);
-    return {float4(clip,0,1),diameter,color,float4(kind,hp*.25,float(selected),float(s.health>.5&&r>=9.)),
-            angle,diameter,float(tank)};
+    return {float4(clip,0,1),diameter,color,
+            float4(kind,hp*.25,float(selected),float(mode==1u&&s.health>.5&&r>=9.)),
+            angle,diameter,float(tank),float(mode)};
 }
 
 fragment float4 dotInk(Dot d [[stage_in]],float2 uv [[point_coord]]) {
     uint kind=uint(d.data.x);
+    if(uint(d.mode+.5)==3u){
+        if(kind==2u)return pgRescuer(uv,d.angle,d.diameter,d.color,d.data.z>.5);
+        float r=length(uv-.5);
+        if(r>.50&&d.diameter>2.)discard_fragment();
+        float aa=clamp(.75/max(d.diameter,1.),.012,.14);
+        float edge=d.diameter>2.?(1.-smoothstep(.49-aa,.50,r)):1.;
+        if(kind==1u){
+            float core=1.-smoothstep(0.,.22,r);
+            float rimMask=smoothstep(.32,.42,r);
+            float3 col=mix(d.color.rgb,float3(1.,.96,.78),core*.60);
+            if(d.diameter>4.5)col=mix(col,float3(.14,.06,.02),rimMask*.85);
+            return float4(col,d.color.a*edge);
+        }
+        if(kind==3u){
+            float core=1.-smoothstep(0.,.25,r);
+            float rimMask=smoothstep(.36,.44,r);
+            float3 col=mix(d.color.rgb,float3(.92,1.,.94),core*.58);
+            if(d.diameter>4.5)col=mix(col,float3(.05,.20,.14),rimMask*.55);
+            return float4(col,d.color.a*edge);
+        }
+        float core=1.-smoothstep(0.,.26,r);
+        float rimMask=smoothstep(.38,.46,r);
+        float3 col=mix(d.color.rgb,float3(.84,.97,1.),core*.35);
+        if(d.diameter>4.5)col=mix(col,float3(.05,.15,.22),rimMask*.45);
+        return float4(col,d.color.a*edge);
+    }
     if(kind==2||kind==3) return pgUnit(uv,d.angle,d.diameter,d.color,d.data.y,d.tank>.5,d.data.z>.5,d.data.w>.5);
     if(kind>=4)return pgEffect(uv,d.angle,kind,d.color);
     float r=length(uv-.5);

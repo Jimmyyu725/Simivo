@@ -346,9 +346,7 @@ impl Rot2 {
         let cos = self.cos * rhs.cos - self.sin * rhs.sin;
         let sin = self.sin * rhs.cos + self.cos * rhs.sin;
         // Re-normalize to prevent drift across repeated compositions.
-        Vec2::new(cos, sin)
-            .try_normalize()
-            .map_or(Self::IDENTITY, |u| Self { cos: u.x, sin: u.y })
+        Vec2::new(cos, sin).try_normalize().map_or(Self::IDENTITY, |u| Self { cos: u.x, sin: u.y })
     }
 }
 
