@@ -4,6 +4,7 @@
 //! All evacuation rules, map geometry, collision layer constants, and actor
 //! state machines live exclusively in this scenario module.
 
+use serde::{Deserialize, Serialize};
 use simivo_ai::bt::{AbortReason, BehaviorTree, BtBuilder, BtHandler, BtState, BtStatus};
 use simivo_ai::decision::{ClockAction, DecisionClock, ScoredOption, select_with_hysteresis};
 use simivo_ai::events::{EventBus, EventCursor};
@@ -19,9 +20,10 @@ use simivo_navigation::{
     TieBreak, Topology, assign_group_slots, find_path, replan_if_needed,
 };
 use simivo_physics::{
-    Aabb, ColliderHandle, ColliderKind, CollisionFilter, CollisionWorld, InitialOverlapPolicy, LayerMask, OverlapHit,
-    Pose2, QueryFilter, Ray, Shape, SlideConfig, Vec2, slide_move,
+    Aabb, Collider, ColliderHandle, ColliderId, ColliderKind, CollisionFilter, CollisionWorld, InitialOverlapPolicy,
+    LayerMask, OverlapHit, Pose2, QueryFilter, Ray, Shape, SlideConfig, Vec2, slide_move,
 };
+use simivo_save::SaveError;
 
 /// World width and height in world units (`128 * 16 = 2048`).
 pub const WORLD_EXTENT: f64 = 2048.0;
@@ -101,6 +103,7 @@ const REASON_CORRIDOR_REOPENED: u16 = 7;
 const REASON_ESCORT_COMPLETE: u16 = 8;
 
 const SLIDE_CONFIG: SlideConfig = SlideConfig { max_iterations: 4, skin_width: 1e-3, min_step_epsilon: 1e-6 };
+const MAX_RESTORE_EPOCH: u64 = 10_000;
 
 /// Four safe-haven perimeter exit zones (North, South, West, East gates).
 const EXIT_SPECS: [(i32, i32, u16, u16); 4] = [
@@ -170,7 +173,8 @@ const STATIC_WALL_SPECS: [(i32, i32, u16, u16); 46] = [
     (118, 74, 2, 2),
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BarricadeSpec {
     origin: Cell,
     width: u16,
@@ -195,7 +199,8 @@ const BARRICADE_SPECS: [BarricadeSpec; 10] = [
     BarricadeSpec { origin: Cell::new(44, 88), width: 6, height: 2, aftershock_only: true, seals_refuge: false },
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HazardSpec {
     center: Cell,
     base_radius_cells: u16,
@@ -238,7 +243,7 @@ const PATROL_WAYPOINTS: [Cell; 8] = [
 ];
 
 /// Civilian behavioral state driven by [`simivo_ai::fsm::StateMachine`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CivilianState {
     CalmEvacuating,
     Detouring,
@@ -270,7 +275,7 @@ impl CivilianState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum EvacuationStimulus {
     ExitZone { exit_id: u8 },
     SmokeHazard { hazard_id: u8, severe: bool },
@@ -278,7 +283,8 @@ enum EvacuationStimulus {
     DistressSignal { in_hazard: bool, trapped: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DistressEvent {
     civilian_id: u32,
     cell: Cell,
@@ -302,6 +308,8 @@ enum RescuerAction {
     PatrolCorridors,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Barricade {
     spec: BarricadeSpec,
     footprint: Footprint,
@@ -310,6 +318,8 @@ struct Barricade {
     cleared: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HazardZone {
     spec: HazardSpec,
     handle: Option<ColliderHandle>,
@@ -317,6 +327,8 @@ struct HazardZone {
     applied_nav: Option<(Footprint, u32)>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct CivilianData {
     pos: Vec2,
     last_flow_rev: NavRevision,
@@ -325,6 +337,8 @@ struct CivilianData {
     trapped: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Civilian {
     data: CivilianData,
     fsm: StateMachine<CivilianState>,
@@ -333,6 +347,8 @@ struct Civilian {
     distress_collider: Option<ColliderHandle>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RescuerData {
     pos: Vec2,
     path: Option<NavPath>,
@@ -347,6 +363,8 @@ struct RescuerData {
     clearing_barricade: Option<usize>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Rescuer {
     data: RescuerData,
     bt_state: BtState,
@@ -703,12 +721,124 @@ impl BtHandler<RescuerCond, RescuerAction, RescuerBtCtx<'_>> for RescuerBtHandle
     }
 }
 
+/// Complete serializable snapshot of an [`EvacuationWorld`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvacuationSnapshot {
+    epoch: Epoch,
+    tick: SimTick,
+    aftershock: bool,
+    hazard_pulse_phase: u8,
+    next_collider_index: u32,
+    nav: NavGrid,
+    colliders: Vec<Collider>,
+    collision_cell_size: f64,
+    distress_bus: EventBus<DistressEvent>,
+    distress_board: Blackboard<u32, DistressEvent>,
+    barricades: Vec<Barricade>,
+    cleared_debris_handles: Vec<ColliderHandle>,
+    hazards: Vec<HazardZone>,
+    rescuers: Vec<Rescuer>,
+    civilians: Vec<Civilian>,
+    field: Vec<u8>,
+    evacuated_count: usize,
+    cleared_debris_count: usize,
+    moved_count: usize,
+}
+
+impl EvacuationSnapshot {
+    pub(crate) const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub(crate) const fn tick(&self) -> u64 {
+        self.tick
+    }
+
+    pub(crate) fn civilian_count(&self) -> usize {
+        self.civilians.len()
+    }
+
+    pub(crate) fn rescuer_count(&self) -> usize {
+        self.rescuers.len()
+    }
+}
+
+struct StaticLayout {
+    static_field: Vec<u8>,
+    exit_footprints: [Footprint; 4],
+    exit_centers: [Cell; 4],
+    exit_flow_spec: FlowSpec,
+}
+
+fn build_static_layout(size: GridSize) -> Result<StaticLayout, String> {
+    let mut static_field = vec![0_u8; GRID_CELLS];
+
+    for &(ox, oy, w, h) in &STATIC_WALL_SPECS {
+        let fp = Footprint::new(Cell::new(ox, oy), w, h).map_err(|e| e.to_string())?;
+        for cell in fp.cells() {
+            if let Some(idx) = size.index_of(cell) {
+                static_field[idx] |= FIELD_WALL;
+            }
+        }
+    }
+
+    let mut exit_footprints = [Footprint::single(Cell::new(0, 0)); 4];
+    let mut exit_centers = [Cell::new(0, 0); 4];
+    for (i, &(ox, oy, w, h)) in EXIT_SPECS.iter().enumerate() {
+        let fp = Footprint::new(Cell::new(ox, oy), w, h).map_err(|e| e.to_string())?;
+        exit_footprints[i] = fp;
+        exit_centers[i] = Cell::new(ox + i32::from(w) / 2, oy + i32::from(h) / 2);
+        for cell in fp.cells() {
+            if let Some(idx) = size.index_of(cell) {
+                static_field[idx] |= FIELD_EXIT;
+            }
+        }
+    }
+
+    let exit_goals: Vec<GoalRegion> = exit_footprints.iter().copied().map(GoalRegion::zone).collect();
+    let exit_flow_spec = FlowSpec::multi(exit_goals)
+        .with_topology(Topology::EightWayNoCornerCut)
+        .with_agent(AgentFootprint::UNIT)
+        .with_tie_break(TieBreak::RowMajor);
+
+    Ok(StaticLayout { static_field, exit_footprints, exit_centers, exit_flow_spec })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_collider_in(
+    collision: &mut CollisionWorld,
+    next_collider_index: &mut u32,
+    epoch: Epoch,
+    shape: Shape,
+    pose: Pose2,
+    filter: CollisionFilter,
+    kind: ColliderKind,
+    user_data: u64,
+) -> Result<ColliderHandle, String> {
+    let idx = *next_collider_index;
+    let next_idx = idx.checked_add(1).ok_or_else(|| "collider slots exhausted".to_string())?;
+    let id = ColliderId::from_parts((epoch as u32).max(1), idx);
+    let collider = Collider { id, shape, pose, filter, kind, enabled: true, user_data };
+    collision.insert(collider).map_err(|e| e.to_string())?;
+    *next_collider_index = next_idx;
+    Ok(ColliderHandle::new(collision.world_generation(), id))
+}
+
+fn despawn_collider_in(collision: &mut CollisionWorld, handle: ColliderHandle) -> bool {
+    if !collision.is_handle_valid(handle) {
+        return false;
+    }
+    collision.remove(handle.id).is_some()
+}
+
 /// Deterministic non-combat disaster evacuation and rescue simulation world.
 pub struct EvacuationWorld {
     epoch: Epoch,
     tick: SimTick,
     aftershock: bool,
     hazard_pulse_phase: u8,
+    next_collider_index: u32,
     nav: NavGrid,
     flow_cache: FlowFieldCache,
     exit_flow_spec: FlowSpec,
@@ -752,39 +882,13 @@ impl EvacuationWorld {
         }
 
         let size = GridSize::new(GRID_DIM, GRID_DIM).map_err(|e| e.to_string())?;
-        let mut base_costs = vec![CellCost::UNIT; GRID_CELLS];
-        let mut static_field = vec![0_u8; GRID_CELLS];
-
-        for &(ox, oy, w, h) in &STATIC_WALL_SPECS {
-            let fp = Footprint::new(Cell::new(ox, oy), w, h).map_err(|e| e.to_string())?;
-            for cell in fp.cells() {
-                if let Some(idx) = size.index_of(cell) {
-                    base_costs[idx] = CellCost::BLOCKED;
-                    static_field[idx] |= FIELD_WALL;
-                }
-            }
-        }
-
-        let mut exit_footprints = [Footprint::single(Cell::new(0, 0)); 4];
-        let mut exit_centers = [Cell::new(0, 0); 4];
-        for (i, &(ox, oy, w, h)) in EXIT_SPECS.iter().enumerate() {
-            let fp = Footprint::new(Cell::new(ox, oy), w, h).map_err(|e| e.to_string())?;
-            exit_footprints[i] = fp;
-            exit_centers[i] = Cell::new(ox + i32::from(w) / 2, oy + i32::from(h) / 2);
-            for cell in fp.cells() {
-                if let Some(idx) = size.index_of(cell) {
-                    static_field[idx] |= FIELD_EXIT;
-                }
-            }
-        }
+        let StaticLayout { static_field, exit_footprints, exit_centers, exit_flow_spec } = build_static_layout(size)?;
+        let base_costs = static_field
+            .iter()
+            .map(|&cell| if (cell & FIELD_WALL) != 0 { CellCost::BLOCKED } else { CellCost::UNIT })
+            .collect();
 
         let nav = NavGrid::from_base_costs(size, base_costs, generation).map_err(|e| e.to_string())?;
-
-        let exit_goals: Vec<GoalRegion> = exit_footprints.iter().copied().map(GoalRegion::zone).collect();
-        let exit_flow_spec = FlowSpec::multi(exit_goals)
-            .with_topology(Topology::EightWayNoCornerCut)
-            .with_agent(AgentFootprint::UNIT)
-            .with_tie_break(TieBreak::RowMajor);
 
         let mut collision = CollisionWorld::new(32.0).map_err(|e| e.to_string())?;
         while collision.world_generation() < generation {
@@ -802,6 +906,7 @@ impl EvacuationWorld {
             tick: 0,
             aftershock: false,
             hazard_pulse_phase: 0,
+            next_collider_index: 0,
             nav,
             flow_cache: FlowFieldCache::new(4),
             exit_flow_spec,
@@ -837,6 +942,235 @@ impl EvacuationWorld {
         Ok(world)
     }
 
+    /// Capture a complete, deterministic snapshot of all live evacuation state.
+    pub fn snapshot(&self) -> EvacuationSnapshot {
+        EvacuationSnapshot {
+            epoch: self.epoch,
+            tick: self.tick,
+            aftershock: self.aftershock,
+            hazard_pulse_phase: self.hazard_pulse_phase,
+            next_collider_index: self.next_collider_index,
+            nav: self.nav.clone(),
+            colliders: self.collision.iter().copied().collect(),
+            collision_cell_size: self.collision.cell_size(),
+            distress_bus: self.distress_bus.clone(),
+            distress_board: self.distress_board.clone(),
+            barricades: self.barricades.clone(),
+            cleared_debris_handles: self.cleared_debris_handles.clone(),
+            hazards: self.hazards.clone(),
+            rescuers: self.rescuers.clone(),
+            civilians: self.civilians.clone(),
+            field: self.field.clone(),
+            evacuated_count: self.evacuated_count,
+            cleared_debris_count: self.cleared_debris_count,
+            moved_count: self.moved_count,
+        }
+    }
+
+    /// Reconstruct a live [`EvacuationWorld`] from a validated [`EvacuationSnapshot`].
+    pub fn from_snapshot(snapshot: EvacuationSnapshot) -> Result<Self, SaveError> {
+        if snapshot.epoch == 0 {
+            return Err(SaveError::InvalidMeta("evacuation epoch must be >= 1"));
+        }
+        if snapshot.epoch > MAX_RESTORE_EPOCH {
+            return Err(SaveError::InvalidMeta("evacuation epoch exceeds supported restore limit"));
+        }
+        let civilian_count = snapshot.civilians.len();
+        let rescuer_count = snapshot.rescuers.len();
+        if !(4..=10_000).contains(&civilian_count) || !(2..=2_000).contains(&rescuer_count) {
+            return Err(SaveError::InvalidMeta("evacuation population out of bounds"));
+        }
+        if snapshot.barricades.len() != BARRICADE_SPECS.len() {
+            return Err(SaveError::InvalidQueueState("evacuation barricade count mismatch"));
+        }
+        if snapshot.hazards.len() != HAZARD_SPECS.len() {
+            return Err(SaveError::InvalidQueueState("evacuation hazard count mismatch"));
+        }
+        if snapshot.field.len() != GRID_CELLS {
+            return Err(SaveError::InvalidQueueState("evacuation field length mismatch"));
+        }
+        if snapshot.hazard_pulse_phase >= 3 {
+            return Err(SaveError::InvalidQueueState("evacuation hazard pulse phase out of range"));
+        }
+
+        let expected_size =
+            GridSize::new(GRID_DIM, GRID_DIM).map_err(|_| SaveError::InvalidMeta("invalid evacuation grid size"))?;
+        if snapshot.nav.size() != expected_size {
+            return Err(SaveError::InvalidQueueState("evacuation nav grid size mismatch"));
+        }
+        if snapshot.nav.world_generation() != snapshot.epoch {
+            return Err(SaveError::StaleGeneration {
+                expected: snapshot.epoch,
+                found: snapshot.nav.world_generation(),
+            });
+        }
+        if snapshot.nav.effective_costs().len() != GRID_CELLS || snapshot.nav.revision().0 == 0 {
+            return Err(SaveError::InvalidQueueState("invalid evacuation nav grid state"));
+        }
+
+        if !snapshot.collision_cell_size.is_finite() || snapshot.collision_cell_size <= 0.0 {
+            return Err(SaveError::InvalidMeta("invalid collision cell size"));
+        }
+        let mut collision = CollisionWorld::new(snapshot.collision_cell_size)
+            .map_err(|_| SaveError::InvalidMeta("invalid collision cell size"))?;
+        while collision.world_generation() < snapshot.epoch {
+            collision.reset().map_err(|_| SaveError::InvalidMeta("collision world generation exhausted"))?;
+        }
+        let id_gen = (snapshot.epoch as u32).max(1);
+        for collider in snapshot.colliders {
+            if collider.id.generation() == id_gen && collider.id.index() >= snapshot.next_collider_index {
+                return Err(SaveError::InvalidQueueState("collider index exceeds next_collider_index"));
+            }
+            collision.insert(collider).map_err(|_| SaveError::InvalidQueueState("invalid or duplicate collider"))?;
+        }
+
+        for (i, b) in snapshot.barricades.iter().enumerate() {
+            if b.spec != BARRICADE_SPECS[i] {
+                return Err(SaveError::InvalidQueueState("evacuation barricade spec mismatch"));
+            }
+            snapshot
+                .nav
+                .validate_footprint(b.footprint)
+                .map_err(|_| SaveError::InvalidQueueState("invalid barricade footprint"))?;
+            if let Some(handle) = b.handle
+                && !collision.is_handle_valid(handle)
+            {
+                return Err(SaveError::InvalidQueueState("barricade collider handle is not live"));
+            }
+        }
+        for &handle in &snapshot.cleared_debris_handles {
+            if collision.is_handle_valid(handle) {
+                return Err(SaveError::InvalidQueueState("cleared debris handle is still live"));
+            }
+        }
+
+        for (i, hz) in snapshot.hazards.iter().enumerate() {
+            if hz.spec != HAZARD_SPECS[i] {
+                return Err(SaveError::InvalidQueueState("evacuation hazard spec mismatch"));
+            }
+            if !hz.radius_world.is_finite() || hz.radius_world < 0.0 {
+                return Err(SaveError::InvalidQueueState("invalid evacuation hazard radius"));
+            }
+            if let Some(handle) = hz.handle
+                && !collision.is_handle_valid(handle)
+            {
+                return Err(SaveError::InvalidQueueState("hazard collider handle is not live"));
+            }
+            if let Some((fp, _)) = hz.applied_nav {
+                snapshot
+                    .nav
+                    .validate_footprint(fp)
+                    .map_err(|_| SaveError::InvalidQueueState("invalid hazard nav footprint"))?;
+            }
+        }
+
+        if snapshot.distress_bus.capacity() == 0 {
+            return Err(SaveError::InvalidQueueState("distress bus capacity must be positive"));
+        }
+        if let Some(bus_epoch) = snapshot.distress_bus.epoch()
+            && bus_epoch > snapshot.epoch
+        {
+            return Err(SaveError::StaleGeneration { expected: snapshot.epoch, found: bus_epoch });
+        }
+        if let Some(board_epoch) = snapshot.distress_board.epoch()
+            && board_epoch > snapshot.epoch
+        {
+            return Err(SaveError::StaleGeneration { expected: snapshot.epoch, found: board_epoch });
+        }
+
+        for r in &snapshot.rescuers {
+            if !r.data.pos.is_finite() {
+                return Err(SaveError::InvalidQueueState("non-finite rescuer position"));
+            }
+            if !collision.is_handle_valid(r.collider) {
+                return Err(SaveError::InvalidQueueState("rescuer collider handle is not live"));
+            }
+            if r.data.target_barricade.is_some_and(|b| b >= snapshot.barricades.len())
+                || r.data.clearing_barricade.is_some_and(|b| b >= snapshot.barricades.len())
+            {
+                return Err(SaveError::InvalidQueueState("rescuer barricade index out of bounds"));
+            }
+            if r.clock.interval() == 0 || r.memory.capacity() == 0 {
+                return Err(SaveError::InvalidQueueState("invalid rescuer AI state"));
+            }
+            if let Some(ep) = r.bt_state.epoch()
+                && ep > snapshot.epoch
+            {
+                return Err(SaveError::StaleGeneration { expected: snapshot.epoch, found: ep });
+            }
+        }
+
+        let mut evacuated_actual = 0_usize;
+        for c in &snapshot.civilians {
+            if !c.data.pos.is_finite() {
+                return Err(SaveError::InvalidQueueState("non-finite civilian position"));
+            }
+            if let Some(handle) = c.distress_collider
+                && !collision.is_handle_valid(handle)
+            {
+                return Err(SaveError::InvalidQueueState("civilian distress collider handle is not live"));
+            }
+            if c.clock.interval() == 0 {
+                return Err(SaveError::InvalidQueueState("invalid civilian decision clock"));
+            }
+            if let Some(ep) = c.fsm.epoch()
+                && ep > snapshot.epoch
+            {
+                return Err(SaveError::StaleGeneration { expected: snapshot.epoch, found: ep });
+            }
+            if c.fsm.state() == CivilianState::Evacuated {
+                evacuated_actual += 1;
+            }
+        }
+        if evacuated_actual != snapshot.evacuated_count {
+            return Err(SaveError::InvalidQueueState("evacuated count mismatch"));
+        }
+        if snapshot.moved_count > civilian_count + rescuer_count {
+            return Err(SaveError::InvalidQueueState("moved count exceeds population"));
+        }
+
+        let StaticLayout { static_field, exit_footprints, exit_centers, exit_flow_spec } =
+            build_static_layout(expected_size).map_err(|_| SaveError::InvalidMeta("invalid evacuation layout"))?;
+        let rescuer_tree = build_rescuer_tree();
+
+        Ok(Self {
+            epoch: snapshot.epoch,
+            tick: snapshot.tick,
+            aftershock: snapshot.aftershock,
+            hazard_pulse_phase: snapshot.hazard_pulse_phase,
+            next_collider_index: snapshot.next_collider_index,
+            nav: snapshot.nav,
+            flow_cache: FlowFieldCache::new(4),
+            exit_flow_spec,
+            exit_footprints,
+            exit_centers,
+            path_scratch: PathScratch::with_capacity(GRID_CELLS),
+            collision,
+            rescuer_tree,
+            distress_bus: snapshot.distress_bus,
+            distress_board: snapshot.distress_board,
+            barricades: snapshot.barricades,
+            cleared_debris_handles: snapshot.cleared_debris_handles,
+            hazards: snapshot.hazards,
+            rescuers: snapshot.rescuers,
+            civilians: snapshot.civilians,
+            static_field,
+            field: snapshot.field,
+            evacuated_count: snapshot.evacuated_count,
+            cleared_debris_count: snapshot.cleared_debris_count,
+            moved_count: snapshot.moved_count,
+            civ_active_indices: Vec::with_capacity(civilian_count),
+            civ_cells_buf: Vec::with_capacity(civilian_count),
+            civ_samples_buf: Vec::with_capacity(civilian_count),
+            avoid_in: Vec::with_capacity(civilian_count),
+            avoid_out: Vec::with_capacity(civilian_count),
+            overlap_buf: Vec::with_capacity(16),
+            sense_buf: Vec::with_capacity(32),
+            stimuli_buf: Vec::with_capacity(32),
+            option_buf: Vec::with_capacity(BARRICADE_SPECS.len()),
+        })
+    }
+
     /// Reset this world in place to a higher generation, advancing `NavGrid`,
     /// `CollisionWorld`, and all `simivo-ai` epochs cleanly.
     pub fn reset_for_generation(&mut self, generation: u64) -> Result<(), String> {
@@ -850,6 +1184,7 @@ impl EvacuationWorld {
         self.tick = 0;
         self.aftershock = false;
         self.hazard_pulse_phase = 0;
+        self.next_collider_index = 0;
         self.evacuated_count = 0;
         self.cleared_debris_count = 0;
         self.moved_count = 0;
@@ -878,29 +1213,32 @@ impl EvacuationWorld {
             let fp = Footprint::new(Cell::new(ox, oy), w, h).map_err(|e| e.to_string())?;
             let aabb = footprint_to_aabb(fp);
             let shape = Shape::box_half_extents(aabb.half_extents()).map_err(|e| e.to_string())?;
-            self.collision
-                .spawn(
-                    shape,
-                    Pose2::from_translation(aabb.center()),
-                    CollisionFilter::new(LAYER_WALL, ACTOR_LAYERS),
-                    ColliderKind::Solid,
-                    encode_tag(TAG_WALL, i),
-                )
-                .map_err(|e| e.to_string())?;
+            spawn_collider_in(
+                &mut self.collision,
+                &mut self.next_collider_index,
+                self.epoch,
+                shape,
+                Pose2::from_translation(aabb.center()),
+                CollisionFilter::new(LAYER_WALL, ACTOR_LAYERS),
+                ColliderKind::Solid,
+                encode_tag(TAG_WALL, i),
+            )?;
         }
 
-        for (i, &fp) in self.exit_footprints.iter().enumerate() {
+        let exit_footprints = self.exit_footprints;
+        for (i, &fp) in exit_footprints.iter().enumerate() {
             let aabb = footprint_to_aabb(fp);
             let shape = Shape::box_half_extents(aabb.half_extents()).map_err(|e| e.to_string())?;
-            self.collision
-                .spawn(
-                    shape,
-                    Pose2::from_translation(aabb.center()),
-                    CollisionFilter::new(LAYER_EXIT, ACTOR_LAYERS),
-                    ColliderKind::Sensor,
-                    encode_tag(TAG_EXIT, i),
-                )
-                .map_err(|e| e.to_string())?;
+            spawn_collider_in(
+                &mut self.collision,
+                &mut self.next_collider_index,
+                self.epoch,
+                shape,
+                Pose2::from_translation(aabb.center()),
+                CollisionFilter::new(LAYER_EXIT, ACTOR_LAYERS),
+                ColliderKind::Sensor,
+                encode_tag(TAG_EXIT, i),
+            )?;
         }
 
         // 2. Initialize barricades (activating the initial non-aftershock ones atomically).
@@ -913,17 +1251,16 @@ impl EvacuationWorld {
                 init_deltas.push(ObstacleDelta { footprint, op: ObstacleOp::AddBlocker });
                 let aabb = footprint_to_aabb(footprint);
                 let shape = Shape::box_half_extents(aabb.half_extents()).map_err(|e| e.to_string())?;
-                Some(
-                    self.collision
-                        .spawn(
-                            shape,
-                            Pose2::from_translation(aabb.center()),
-                            CollisionFilter::new(LAYER_DEBRIS, ACTOR_LAYERS),
-                            ColliderKind::Solid,
-                            encode_tag(TAG_DEBRIS, i),
-                        )
-                        .map_err(|e| e.to_string())?,
-                )
+                Some(spawn_collider_in(
+                    &mut self.collision,
+                    &mut self.next_collider_index,
+                    self.epoch,
+                    shape,
+                    Pose2::from_translation(aabb.center()),
+                    CollisionFilter::new(LAYER_DEBRIS, ACTOR_LAYERS),
+                    ColliderKind::Solid,
+                    encode_tag(TAG_DEBRIS, i),
+                )?)
             };
             self.barricades.push(Barricade {
                 spec,
@@ -943,16 +1280,16 @@ impl EvacuationWorld {
             let fp = hazard_footprint(spec.center, spec.base_radius_cells);
             let radius_world = f64::from(spec.base_radius_cells) * CELL_SCALE_F;
             init_deltas.push(ObstacleDelta { footprint: fp, op: ObstacleOp::AddCostPenalty(BASELINE_HAZARD_PENALTY) });
-            let handle = self
-                .collision
-                .spawn(
-                    Shape::circle(radius_world).map_err(|e| e.to_string())?,
-                    Pose2::from_translation(cell_center(spec.center)),
-                    CollisionFilter::new(LAYER_HAZARD, ACTOR_LAYERS),
-                    ColliderKind::Sensor,
-                    encode_tag(TAG_HAZARD, i),
-                )
-                .map_err(|e| e.to_string())?;
+            let handle = spawn_collider_in(
+                &mut self.collision,
+                &mut self.next_collider_index,
+                self.epoch,
+                Shape::circle(radius_world).map_err(|e| e.to_string())?,
+                Pose2::from_translation(cell_center(spec.center)),
+                CollisionFilter::new(LAYER_HAZARD, ACTOR_LAYERS),
+                ColliderKind::Sensor,
+                encode_tag(TAG_HAZARD, i),
+            )?;
             self.hazards.push(HazardZone {
                 spec,
                 handle: Some(handle),
@@ -973,16 +1310,16 @@ impl EvacuationWorld {
             let pool = &rescuer_pools[i % rescuer_pools.len()];
             let rank = i / rescuer_pools.len();
             let pos = pick_spawn_pos(pool, RESCUER_ANCHORS[i % RESCUER_ANCHORS.len()], rank, 1.8);
-            let collider = self
-                .collision
-                .spawn(
-                    rescuer_shape,
-                    Pose2::from_translation(pos),
-                    CollisionFilter::new(LAYER_RESCUER, ACTOR_LAYERS),
-                    ColliderKind::Sensor,
-                    encode_tag(TAG_RESCUER, i),
-                )
-                .map_err(|e| e.to_string())?;
+            let collider = spawn_collider_in(
+                &mut self.collision,
+                &mut self.next_collider_index,
+                self.epoch,
+                rescuer_shape,
+                Pose2::from_translation(pos),
+                CollisionFilter::new(LAYER_RESCUER, ACTOR_LAYERS),
+                ColliderKind::Sensor,
+                encode_tag(TAG_RESCUER, i),
+            )?;
             self.rescuers.push(Rescuer {
                 data: RescuerData {
                     pos,
@@ -1490,7 +1827,10 @@ impl EvacuationWorld {
 
             if new_state == CivilianState::Sheltering {
                 if civ.distress_collider.is_none()
-                    && let Ok(handle) = self.collision.spawn(
+                    && let Ok(handle) = spawn_collider_in(
+                        &mut self.collision,
+                        &mut self.next_collider_index,
+                        self.epoch,
                         civ_shape,
                         Pose2::from_translation(civ.data.pos),
                         CollisionFilter::new(LAYER_CIVILIAN, ACTOR_LAYERS),
@@ -1501,7 +1841,7 @@ impl EvacuationWorld {
                     civ.distress_collider = Some(handle);
                 }
             } else if let Some(handle) = civ.distress_collider.take() {
-                let _ = self.collision.despawn(handle);
+                let _ = despawn_collider_in(&mut self.collision, handle);
             }
 
             if out.emit_distress && new_state == CivilianState::Sheltering {
@@ -1729,7 +2069,7 @@ impl EvacuationWorld {
             for &b_idx in &barricades_to_clear {
                 let b = &mut self.barricades[b_idx];
                 if let Some(handle) = b.handle.take() {
-                    let _ = self.collision.despawn(handle);
+                    let _ = despawn_collider_in(&mut self.collision, handle);
                     self.cleared_debris_handles.push(handle);
                     deltas.push(ObstacleDelta { footprint: b.footprint, op: ObstacleOp::RemoveBlocker });
                     b.cleared = true;
@@ -1951,16 +2291,17 @@ impl EvacuationWorld {
             let b = &mut self.barricades[b_idx];
             let aabb = footprint_to_aabb(b.footprint);
             let shape = Shape::box_half_extents(aabb.half_extents()).expect("valid barricade box");
-            let handle = self
-                .collision
-                .spawn(
-                    shape,
-                    Pose2::from_translation(aabb.center()),
-                    CollisionFilter::new(LAYER_DEBRIS, ACTOR_LAYERS),
-                    ColliderKind::Solid,
-                    encode_tag(TAG_DEBRIS, b_idx),
-                )
-                .expect("spawn aftershock barricade");
+            let handle = spawn_collider_in(
+                &mut self.collision,
+                &mut self.next_collider_index,
+                self.epoch,
+                shape,
+                Pose2::from_translation(aabb.center()),
+                CollisionFilter::new(LAYER_DEBRIS, ACTOR_LAYERS),
+                ColliderKind::Solid,
+                encode_tag(TAG_DEBRIS, b_idx),
+            )
+            .expect("spawn aftershock barricade");
             b.handle = Some(handle);
             b.work_remaining = DEBRIS_CLEAR_TICKS;
             b.cleared = false;
@@ -1982,7 +2323,7 @@ impl EvacuationWorld {
 
             if target_cells == 0 {
                 if let Some(handle) = hz.handle.take() {
-                    let _ = self.collision.despawn(handle);
+                    let _ = despawn_collider_in(&mut self.collision, handle);
                 }
                 hz.radius_world = 0.0;
                 continue;
@@ -1993,16 +2334,17 @@ impl EvacuationWorld {
             if let Some(handle) = hz.handle {
                 let _ = self.collision.set_shape_handle(handle, shape);
             } else {
-                let handle = self
-                    .collision
-                    .spawn(
-                        shape,
-                        Pose2::from_translation(cell_center(hz.spec.center)),
-                        CollisionFilter::new(LAYER_HAZARD, ACTOR_LAYERS),
-                        ColliderKind::Sensor,
-                        encode_tag(TAG_HAZARD, i),
-                    )
-                    .expect("spawn hazard sensor");
+                let handle = spawn_collider_in(
+                    &mut self.collision,
+                    &mut self.next_collider_index,
+                    self.epoch,
+                    shape,
+                    Pose2::from_translation(cell_center(hz.spec.center)),
+                    CollisionFilter::new(LAYER_HAZARD, ACTOR_LAYERS),
+                    ColliderKind::Sensor,
+                    encode_tag(TAG_HAZARD, i),
+                )
+                .expect("spawn hazard sensor");
                 hz.handle = Some(handle);
             }
             hz.radius_world = radius_world;
