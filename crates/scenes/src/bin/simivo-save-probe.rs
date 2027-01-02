@@ -1,14 +1,20 @@
 //! Standalone CLI probe for verifying independent fresh-process Evacuation
-//! mid-run save/load parity and fail-closed corrupt-save rejection.
+//! mid-run save/load parity, honest `NullAudioBackend` media reporting, and
+//! fail-closed corrupt-save rejection.
 
 #![forbid(unsafe_code)]
 
-use simivo_scenes::{Actor, Command, Motion, Scenario, Simulation};
+use serde::Serialize;
+use simivo_save::{DEFAULT_MAX_SAVE_BYTES, read_save_file, sha256_hex};
+use simivo_scenes::{
+    Actor, Command, EVACUATION_DEFAULT_SEED, EVACUATION_RULES_VERSION, EVACUATION_SAVE_SCHEMA,
+    EVACUATION_SAVE_SCHEMA_VERSION, Motion, Scenario, Simulation,
+};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CSV_HEADER: &str = "tick,generation,state_hash,arrived,sheltering,moving,active_debris,cleared_debris,aftershock";
+const CSV_HEADER: &str = "tick,generation,state_hash,evacuated_count,target_evacuees,sheltering,moving,active_debris,cleared_debris,aftershock,outcome";
 const DEFAULT_CIVILIANS: usize = 48;
 const DEFAULT_RESCUERS: usize = 12;
 const DEFAULT_TICKS: u64 = 200;
@@ -17,8 +23,8 @@ const CORRUPT_VERIFY_TICKS: u64 = 25;
 const CORRUPT_FOLLOWUP_TICKS: u64 = 5;
 
 const USAGE: &str = "\
-simivo-save-probe run [--civilians <N>] [--rescuers <M>] [--ticks <T>] [--aftershock-at <A>] --out <CSV_PATH> [--save-at <SNAP_TICK> <SAVE_PATH>]
-simivo-save-probe load-and-continue --save <SAVE_PATH> [--ticks <T>] [--aftershock-at <A>] --out <CSV_PATH>
+simivo-save-probe run [--civilians <N>] [--rescuers <M>] [--ticks <T>] [--aftershock-at <A>] [--stop-on-complete] --out <CSV_PATH> [--save-at <SNAP_TICK> <SAVE_PATH>] [--meta <META_JSON>] [--media-report <JSON_PATH>]
+simivo-save-probe load-and-continue --save <SAVE_PATH> [--ticks <T>] [--aftershock-at <A>] [--stop-on-complete] --out <CSV_PATH> [--meta <META_JSON>]
 simivo-save-probe verify-corrupt --save <BAD_SAVE_PATH>";
 
 struct RunConfig {
@@ -26,15 +32,39 @@ struct RunConfig {
     rescuers: usize,
     ticks: u64,
     aftershock_at: u64,
+    stop_on_complete: bool,
     out_path: PathBuf,
     save_points: Vec<(u64, PathBuf)>,
+    meta_path: Option<PathBuf>,
+    media_report_path: Option<PathBuf>,
 }
 
 struct ContinueConfig {
     save_path: PathBuf,
     ticks: u64,
     aftershock_at: u64,
+    stop_on_complete: bool,
     out_path: PathBuf,
+    meta_path: Option<PathBuf>,
+}
+
+#[derive(Serialize)]
+struct ProbeMeta {
+    pid: u32,
+    mode: &'static str,
+    scenario: &'static str,
+    schema_id: String,
+    schema_version: u32,
+    rules_version: String,
+    seed: u64,
+    save_tick: Option<u64>,
+    save_sha256: Option<String>,
+    save_version: u32,
+    final_tick: u64,
+    evacuated_count: usize,
+    target_evacuees: usize,
+    outcome: &'static str,
+    state_hash: String,
 }
 
 fn next_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
@@ -50,13 +80,20 @@ fn parse_u64(raw: &str, flag: &str) -> Result<u64, String> {
     raw.parse::<u64>().map_err(|_| format!("invalid integer for {flag}: {raw:?}"))
 }
 
+fn outcome_label(evacuated: usize, target_evacuees: usize) -> &'static str {
+    if evacuated >= target_evacuees { "evacuated" } else { "running" }
+}
+
 fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
     let mut civilians = DEFAULT_CIVILIANS;
     let mut rescuers = DEFAULT_RESCUERS;
     let mut ticks = DEFAULT_TICKS;
     let mut aftershock_at = DEFAULT_AFTERSHOCK_AT;
+    let mut stop_on_complete = false;
     let mut out_path: Option<PathBuf> = None;
     let mut save_points: Vec<(u64, PathBuf)> = Vec::new();
+    let mut meta_path: Option<PathBuf> = None;
+    let mut media_report_path: Option<PathBuf> = None;
 
     let mut i = 0_usize;
     while i < args.len() {
@@ -71,13 +108,20 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
             aftershock_at = parse_u64(val, "--aftershock-at")?;
         } else if let Some(val) = arg.strip_prefix("--out=") {
             out_path = Some(PathBuf::from(val));
+        } else if let Some(val) = arg.strip_prefix("--meta=") {
+            meta_path = Some(PathBuf::from(val));
+        } else if let Some(val) = arg.strip_prefix("--media-report=") {
+            media_report_path = Some(PathBuf::from(val));
         } else {
             match arg {
                 "--civilians" => civilians = parse_usize(&next_value(args, &mut i, arg)?, arg)?,
                 "--rescuers" => rescuers = parse_usize(&next_value(args, &mut i, arg)?, arg)?,
                 "--ticks" => ticks = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
                 "--aftershock-at" => aftershock_at = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
+                "--stop-on-complete" => stop_on_complete = true,
                 "--out" => out_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
+                "--meta" => meta_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
+                "--media-report" => media_report_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
                 "--save-at" => {
                     let snap_tick = parse_u64(&next_value(args, &mut i, "--save-at <SNAP_TICK>")?, "--save-at")?;
                     let path = PathBuf::from(next_value(args, &mut i, "--save-at <SAVE_PATH>")?);
@@ -96,14 +140,26 @@ fn parse_run_args(args: &[String]) -> Result<RunConfig, String> {
         }
     }
 
-    Ok(RunConfig { civilians, rescuers, ticks, aftershock_at, out_path, save_points })
+    Ok(RunConfig {
+        civilians,
+        rescuers,
+        ticks,
+        aftershock_at,
+        stop_on_complete,
+        out_path,
+        save_points,
+        meta_path,
+        media_report_path,
+    })
 }
 
 fn parse_continue_args(args: &[String]) -> Result<ContinueConfig, String> {
     let mut save_path: Option<PathBuf> = None;
     let mut ticks = DEFAULT_TICKS;
     let mut aftershock_at = DEFAULT_AFTERSHOCK_AT;
+    let mut stop_on_complete = false;
     let mut out_path: Option<PathBuf> = None;
+    let mut meta_path: Option<PathBuf> = None;
 
     let mut i = 0_usize;
     while i < args.len() {
@@ -116,12 +172,16 @@ fn parse_continue_args(args: &[String]) -> Result<ContinueConfig, String> {
             aftershock_at = parse_u64(val, "--aftershock-at")?;
         } else if let Some(val) = arg.strip_prefix("--out=") {
             out_path = Some(PathBuf::from(val));
+        } else if let Some(val) = arg.strip_prefix("--meta=") {
+            meta_path = Some(PathBuf::from(val));
         } else {
             match arg {
                 "--save" => save_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
                 "--ticks" => ticks = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
                 "--aftershock-at" => aftershock_at = parse_u64(&next_value(args, &mut i, arg)?, arg)?,
+                "--stop-on-complete" => stop_on_complete = true,
                 "--out" => out_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
+                "--meta" => meta_path = Some(PathBuf::from(next_value(args, &mut i, arg)?)),
                 other => return Err(format!("unknown argument for load-and-continue: {other:?}\n{USAGE}")),
             }
         }
@@ -130,7 +190,7 @@ fn parse_continue_args(args: &[String]) -> Result<ContinueConfig, String> {
 
     let save_path = save_path.ok_or_else(|| format!("load-and-continue requires --save <SAVE_PATH>\n{USAGE}"))?;
     let out_path = out_path.ok_or_else(|| format!("load-and-continue requires --out <CSV_PATH>\n{USAGE}"))?;
-    Ok(ContinueConfig { save_path, ticks, aftershock_at, out_path })
+    Ok(ContinueConfig { save_path, ticks, aftershock_at, stop_on_complete, out_path, meta_path })
 }
 
 fn parse_verify_corrupt_args(args: &[String]) -> Result<PathBuf, String> {
@@ -166,28 +226,37 @@ fn apply_script_for_tick(sim: &mut Simulation, tick: u64, aftershock_at: u64) ->
     Ok(())
 }
 
-fn append_csv_row(csv: &mut String, sim: &Simulation) {
+fn append_csv_row(csv: &mut String, sim: &Simulation, target_evacuees: usize) {
     let m = sim.metrics();
+    let outcome = outcome_label(m.arrived, target_evacuees);
     let _ = writeln!(
         csv,
-        "{},{},{:016x},{},{},{},{},{},{}",
+        "{},{},{:016x},{},{},{},{},{},{},{},{}",
         m.tick,
         m.generation,
         m.state_hash,
         m.arrived,
+        target_evacuees,
         m.queued,
         m.moving,
         m.engaged[0],
         m.engaged[1],
         u8::from(m.jam),
+        outcome,
     );
 }
 
-fn write_csv(path: &Path, csv: &str) -> Result<(), String> {
+fn write_text_file(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent).map_err(|e| format!("failed to create directory {}: {e}", parent.display()))?;
     }
-    fs::write(path, csv.as_bytes()).map_err(|e| format!("failed to write {}: {e}", path.display()))
+    fs::write(path, content.as_bytes()).map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+fn write_json_file(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let mut json = serde_json::to_string_pretty(value).map_err(|e| format!("failed to serialize JSON: {e}"))?;
+    json.push('\n');
+    write_text_file(path, &json)
 }
 
 fn actors_bit_exact(a: &[Actor], b: &[Actor]) -> bool {
@@ -216,13 +285,22 @@ fn motion_bit_exact(a: &[Motion], b: &[Motion]) -> bool {
 
 fn cmd_run(cfg: RunConfig) -> Result<(), String> {
     let mut sim = Simulation::new(Scenario::Evacuation { civilians: cfg.civilians, rescuers: cfg.rescuers })?;
-    let mut csv = String::with_capacity((cfg.ticks as usize + 1) * 72);
+    let mut media = if cfg.media_report_path.is_some() { Some(sim.create_evacuation_media()?) } else { None };
+    let mut csv = String::with_capacity((cfg.ticks as usize + 2) * 96);
     csv.push_str(CSV_HEADER);
     csv.push('\n');
+    append_csv_row(&mut csv, &sim, cfg.civilians);
 
-    for (snap_tick, save_path) in &cfg.save_points {
+    let mut saved_flags = vec![false; cfg.save_points.len()];
+    let mut last_save_tick: Option<u64> = None;
+    let mut last_save_sha256: Option<String> = None;
+
+    for (idx, (snap_tick, save_path)) in cfg.save_points.iter().enumerate() {
         if *snap_tick == 0 {
             let receipt = sim.save_evacuation_to_file(save_path).map_err(|e| e.to_string())?;
+            saved_flags[idx] = true;
+            last_save_tick = Some(0);
+            last_save_sha256 = Some(receipt.envelope_sha256.clone());
             eprintln!(
                 "pid={} saved tick=0 bytes={} envelope_sha256={} payload_sha256={}",
                 std::process::id(),
@@ -234,12 +312,20 @@ fn cmd_run(cfg: RunConfig) -> Result<(), String> {
     }
 
     for tick in 1..=cfg.ticks {
+        let prev_metrics = sim.metrics();
         apply_script_for_tick(&mut sim, tick, cfg.aftershock_at)?;
         sim.step();
-        append_csv_row(&mut csv, &sim);
-        for (snap_tick, save_path) in &cfg.save_points {
+        let curr_metrics = sim.metrics();
+        if let Some(feedback) = &mut media {
+            let _ = feedback.step_from_metrics(&prev_metrics, &curr_metrics);
+        }
+        append_csv_row(&mut csv, &sim, cfg.civilians);
+        for (idx, (snap_tick, save_path)) in cfg.save_points.iter().enumerate() {
             if *snap_tick == tick {
                 let receipt = sim.save_evacuation_to_file(save_path).map_err(|e| e.to_string())?;
+                saved_flags[idx] = true;
+                last_save_tick = Some(tick);
+                last_save_sha256 = Some(receipt.envelope_sha256.clone());
                 eprintln!(
                     "pid={} saved tick={tick} bytes={} envelope_sha256={} payload_sha256={}",
                     std::process::id(),
@@ -249,39 +335,121 @@ fn cmd_run(cfg: RunConfig) -> Result<(), String> {
                 );
             }
         }
+        if cfg.stop_on_complete && curr_metrics.arrived >= cfg.civilians {
+            break;
+        }
     }
 
-    write_csv(&cfg.out_path, &csv)?;
-    println!("pid={} mode=run ticks={} final_hash={:016x}", std::process::id(), cfg.ticks, sim.metrics().state_hash);
+    let final_metrics = sim.metrics();
+    for (saved, &(snap_tick, _)) in saved_flags.iter().zip(&cfg.save_points) {
+        if !saved {
+            return Err(format!(
+                "evacuation completed at tick {} before --save-at tick {snap_tick}",
+                final_metrics.tick
+            ));
+        }
+    }
+
+    write_text_file(&cfg.out_path, &csv)?;
+
+    if let Some(meta_path) = &cfg.meta_path {
+        let meta = ProbeMeta {
+            pid: std::process::id(),
+            mode: "run",
+            scenario: "evacuation",
+            schema_id: EVACUATION_SAVE_SCHEMA.to_string(),
+            schema_version: EVACUATION_SAVE_SCHEMA_VERSION,
+            rules_version: EVACUATION_RULES_VERSION.to_string(),
+            seed: EVACUATION_DEFAULT_SEED,
+            save_tick: last_save_tick,
+            save_sha256: last_save_sha256,
+            save_version: EVACUATION_SAVE_SCHEMA_VERSION,
+            final_tick: final_metrics.tick,
+            evacuated_count: final_metrics.arrived,
+            target_evacuees: cfg.civilians,
+            outcome: outcome_label(final_metrics.arrived, cfg.civilians),
+            state_hash: format!("{:016x}", final_metrics.state_hash),
+        };
+        write_json_file(meta_path, &meta)?;
+    }
+
+    if let (Some(media_path), Some(feedback)) = (&cfg.media_report_path, &media) {
+        write_json_file(media_path, &feedback.report())?;
+    }
+
+    println!(
+        "pid={} mode=run ticks={} evacuated={}/{} outcome={} final_hash={:016x}",
+        std::process::id(),
+        final_metrics.tick,
+        final_metrics.arrived,
+        cfg.civilians,
+        outcome_label(final_metrics.arrived, cfg.civilians),
+        final_metrics.state_hash
+    );
     Ok(())
 }
 
 fn cmd_load_and_continue(cfg: ContinueConfig) -> Result<(), String> {
-    let (mut sim, header) = Simulation::from_evacuation_save_file(&cfg.save_path).map_err(|e| e.to_string())?;
+    let raw_bytes = read_save_file(&cfg.save_path, DEFAULT_MAX_SAVE_BYTES).map_err(|e| e.to_string())?;
+    let save_sha256 = sha256_hex(&raw_bytes);
+    let (mut sim, header) = Simulation::from_evacuation_save_bytes(&raw_bytes).map_err(|e| e.to_string())?;
+    let Scenario::Evacuation { civilians, .. } = sim.scenario() else {
+        return Err("loaded save is not an evacuation scenario".to_string());
+    };
     let saved_tick = header.saved_tick;
     if cfg.ticks < saved_tick {
         return Err(format!("target --ticks {} precedes saved_tick {saved_tick}", cfg.ticks));
     }
 
     let remaining = (cfg.ticks - saved_tick) as usize;
-    let mut csv = String::with_capacity((remaining + 1) * 72);
+    let mut csv = String::with_capacity((remaining + 2) * 96);
     csv.push_str(CSV_HEADER);
     csv.push('\n');
+    append_csv_row(&mut csv, &sim, civilians);
 
-    if cfg.ticks > saved_tick {
+    if !(cfg.stop_on_complete && sim.metrics().arrived >= civilians) && cfg.ticks > saved_tick {
         for tick in (saved_tick + 1)..=cfg.ticks {
             apply_script_for_tick(&mut sim, tick, cfg.aftershock_at)?;
             sim.step();
-            append_csv_row(&mut csv, &sim);
+            append_csv_row(&mut csv, &sim, civilians);
+            if cfg.stop_on_complete && sim.metrics().arrived >= civilians {
+                break;
+            }
         }
     }
 
-    write_csv(&cfg.out_path, &csv)?;
+    let final_metrics = sim.metrics();
+    write_text_file(&cfg.out_path, &csv)?;
+
+    if let Some(meta_path) = &cfg.meta_path {
+        let meta = ProbeMeta {
+            pid: std::process::id(),
+            mode: "load-and-continue",
+            scenario: "evacuation",
+            schema_id: header.schema_id,
+            schema_version: header.schema_version,
+            rules_version: header.rules_version,
+            seed: header.seed,
+            save_tick: Some(saved_tick),
+            save_sha256: Some(save_sha256),
+            save_version: header.schema_version,
+            final_tick: final_metrics.tick,
+            evacuated_count: final_metrics.arrived,
+            target_evacuees: civilians,
+            outcome: outcome_label(final_metrics.arrived, civilians),
+            state_hash: format!("{:016x}", final_metrics.state_hash),
+        };
+        write_json_file(meta_path, &meta)?;
+    }
+
     println!(
-        "pid={} mode=load-and-continue saved_tick={saved_tick} target_ticks={} final_hash={:016x}",
+        "pid={} mode=load-and-continue saved_tick={saved_tick} final_tick={} evacuated={}/{} outcome={} final_hash={:016x}",
         std::process::id(),
-        cfg.ticks,
-        sim.metrics().state_hash
+        final_metrics.tick,
+        final_metrics.arrived,
+        civilians,
+        outcome_label(final_metrics.arrived, civilians),
+        final_metrics.state_hash
     );
     Ok(())
 }

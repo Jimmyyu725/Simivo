@@ -457,14 +457,14 @@ mod tests {
     #[serde(deny_unknown_fields)]
     struct SamplePayloadV1 {
         tick: u64,
-        credits: i64,
+        points: i64,
     }
 
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(deny_unknown_fields)]
     struct SamplePayloadV2 {
         tick: u64,
-        credits: i64,
+        points: i64,
         evacuated: u32,
     }
 
@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn encode_and_decode_roundtrip_is_deterministic() {
         let meta = sample_meta(1);
-        let payload = SamplePayloadV1 { tick: 120, credits: 4_500 };
+        let payload = SamplePayloadV1 { tick: 120, points: 4_500 };
 
         let encoded_a = encode_save(&meta, &payload).expect("encode first");
         let encoded_b = encode_save(&meta, &payload).expect("encode second");
@@ -530,7 +530,7 @@ mod tests {
         assert_eq!(raw.header.saved_tick, meta.saved_tick);
         assert_eq!(raw.header.step_ns, meta.step_ns);
         assert_eq!(raw.header.seed, meta.seed);
-        assert_eq!(raw.payload, json!({ "tick": 120, "credits": 4500 }));
+        assert_eq!(raw.payload, json!({ "tick": 120, "points": 4500 }));
 
         let loaded: LoadedSave<SamplePayloadV1> =
             decode_save(&encoded_a, "simivo.test.snapshot", 1, Some("test-r8-v1"), None, DEFAULT_MAX_SAVE_BYTES)
@@ -547,7 +547,7 @@ mod tests {
 
     #[test]
     fn encode_rejects_invalid_meta_and_null_payload() {
-        let payload = SamplePayloadV1 { tick: 1, credits: 10 };
+        let payload = SamplePayloadV1 { tick: 1, points: 10 };
 
         let mut bad_schema = sample_meta(1);
         bad_schema.schema_id.clear();
@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn decode_raw_rejects_framing_and_bounds_errors() {
-        let encoded = encode_save(&sample_meta(1), &SamplePayloadV1 { tick: 5, credits: 20 }).expect("encode");
+        let encoded = encode_save(&sample_meta(1), &SamplePayloadV1 { tick: 5, points: 20 }).expect("encode");
 
         assert!(matches!(decode_save_raw(&encoded, 0), Err(SaveError::InvalidMeta(_))));
         assert_eq!(
@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn decode_raw_detects_tampering_and_crafted_bad_archives() {
-        let encoded = encode_save(&sample_meta(1), &SamplePayloadV1 { tick: 9, credits: 77 }).expect("encode");
+        let encoded = encode_save(&sample_meta(1), &SamplePayloadV1 { tick: 9, points: 77 }).expect("encode");
 
         let mut tampered_header_syntax = encoded.clone();
         tampered_header_syntax[ENVELOPE_PREFIX_LEN] = b'!';
@@ -654,7 +654,7 @@ mod tests {
             Err(SaveError::EnvelopeChecksumMismatch { .. })
         ));
 
-        let payload_bytes = br#"{"tick":9,"credits":77}"#;
+        let payload_bytes = br#"{"tick":9,"points":77}"#;
         let bad_payload_hash_header = SaveHeader {
             magic: SAVE_MAGIC_STR.to_string(),
             envelope_version: SAVE_ENVELOPE_VERSION,
@@ -752,7 +752,7 @@ mod tests {
 
     #[test]
     fn decode_save_enforces_versions_rules_and_runs_migrations() {
-        let encoded_v1 = encode_save(&sample_meta(1), &SamplePayloadV1 { tick: 60, credits: 300 }).expect("encode v1");
+        let encoded_v1 = encode_save(&sample_meta(1), &SamplePayloadV1 { tick: 60, points: 300 }).expect("encode v1");
 
         assert!(matches!(
             decode_save::<SamplePayloadV1>(&encoded_v1, "simivo.test.snapshot", 0, None, None, DEFAULT_MAX_SAVE_BYTES),
@@ -780,7 +780,7 @@ mod tests {
             })
         );
 
-        let encoded_v3 = encode_save(&sample_meta(3), &SamplePayloadV1 { tick: 60, credits: 300 }).expect("encode v3");
+        let encoded_v3 = encode_save(&sample_meta(3), &SamplePayloadV1 { tick: 60, points: 300 }).expect("encode v3");
         assert_eq!(
             decode_save::<SamplePayloadV1>(&encoded_v3, "simivo.test.snapshot", 2, None, None, DEFAULT_MAX_SAVE_BYTES),
             Err(SaveError::UnsupportedSchemaVersion {
@@ -819,10 +819,10 @@ mod tests {
         .expect("migrate v1->v2");
         assert_eq!(migrated.migrated_from, Some(1));
         assert_eq!(migrated.header.schema_version, 1);
-        assert_eq!(migrated.payload, SamplePayloadV2 { tick: 60, credits: 300, evacuated: 12 });
+        assert_eq!(migrated.payload, SamplePayloadV2 { tick: 60, points: 300, evacuated: 12 });
 
         let wrong_shape =
-            encode_save(&sample_meta(1), &json!({ "tick": 1, "credits": 2, "extra": 3 })).expect("encode extra field");
+            encode_save(&sample_meta(1), &json!({ "tick": 1, "points": 2, "extra": 3 })).expect("encode extra field");
         assert!(matches!(
             decode_save::<SamplePayloadV1>(&wrong_shape, "simivo.test.snapshot", 1, None, None, DEFAULT_MAX_SAVE_BYTES),
             Err(SaveError::JsonDecode { stage: "typed payload", .. })

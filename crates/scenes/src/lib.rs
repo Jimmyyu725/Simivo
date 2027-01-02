@@ -1,16 +1,20 @@
 //! Window-free fixed-step access to the City, Battle, Sandbox and Evacuation worlds.
 //! An application owns wall time: pause by not calling [`Simulation::step`].
 pub mod evacuation;
+pub mod evacuation_media;
 pub mod replay;
 pub mod save_support;
 mod snapshot;
 mod types;
 pub use evacuation::{EvacuationSnapshot, EvacuationWorld};
+pub use evacuation_media::{
+    EvacuationMediaFeedback, EvacuationMediaHandles, EvacuationMediaReport, EvacuationMediaStep,
+};
 pub use save_support::{
-    EVACUATION_COMPACT_SCENE_ID, EVACUATION_RULES_VERSION, EVACUATION_SAVE_SCHEMA, EVACUATION_SAVE_SCHEMA_VERSION,
-    EVACUATION_SCENE_ID, EVACUATION_STEP_NS, EvacuationDelayedEvent, EvacuationHookLog, EvacuationHookRecord,
-    EvacuationHostError, EvacuationQueuedOrder, EvacuationSavePayload, EvacuationSceneEntry, EvacuationSceneHost,
-    SavedActor, SavedMotion,
+    EVACUATION_COMPACT_SCENE_ID, EVACUATION_DEFAULT_SEED, EVACUATION_RULES_VERSION, EVACUATION_SAVE_SCHEMA,
+    EVACUATION_SAVE_SCHEMA_VERSION, EVACUATION_SCENE_ID, EVACUATION_STEP_NS, EvacuationDelayedEvent, EvacuationHookLog,
+    EvacuationHookRecord, EvacuationHostError, EvacuationQueuedOrder, EvacuationSavePayload, EvacuationSceneEntry,
+    EvacuationSceneHost, SavedActor, SavedMotion,
 };
 pub use snapshot::*;
 pub use types::*;
@@ -115,6 +119,14 @@ impl Simulation {
         let next = Self::with_rules(scenario, self.legacy, generation)?;
         *self = next;
         Ok(())
+    }
+
+    /// Create a deterministic headless `simivo-media` feedback controller bound to an Evacuation simulation.
+    pub fn create_evacuation_media(&self) -> Result<EvacuationMediaFeedback, String> {
+        if !matches!(self.scenario, Scenario::Evacuation { .. }) {
+            return Err("active scenario is not evacuation".into());
+        }
+        EvacuationMediaFeedback::new(self.metrics.generation).map_err(|err| err.to_string())
     }
 
     pub fn scenario(&self) -> Scenario {

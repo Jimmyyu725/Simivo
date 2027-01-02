@@ -28,6 +28,8 @@ pub const EVACUATION_SAVE_SCHEMA_VERSION: u32 = 1;
 pub const EVACUATION_RULES_VERSION: &str = "evacuation-r8-v1";
 /// Fixed simulation step duration in nanoseconds (20 ms).
 pub const EVACUATION_STEP_NS: u64 = 20_000_000;
+/// Default deterministic seed stamped into Evacuation save headers.
+pub const EVACUATION_DEFAULT_SEED: u64 = 1;
 
 const DEFAULT_EVAC_CIVILIANS: usize = 48;
 const DEFAULT_EVAC_RESCUERS: usize = 12;
@@ -172,7 +174,7 @@ impl Simulation {
             world_generation: self.metrics.generation,
             saved_tick: self.metrics.tick,
             step_ns: EVACUATION_STEP_NS,
-            seed: 0,
+            seed: EVACUATION_DEFAULT_SEED,
         };
         Ok((meta, payload))
     }
