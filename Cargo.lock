@@ -777,6 +777,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_scene"
+version = "0.20.0-dev"
+dependencies = [
+ "bevy_app",
+ "bevy_asset",
+ "bevy_derive",
+ "bevy_ecs",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_scene_macros",
+ "bevy_utils",
+ "smallvec",
+ "thiserror 2.0.28",
+ "tracing",
+ "variadics_please",
+]
+
+[[package]]
+name = "bevy_scene_macros"
+version = "0.20.0-dev"
+dependencies = [
+ "bevy_ecs_macro_logic",
+ "bevy_macro_utils",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.15",
+]
+
+[[package]]
 name = "bevy_shader"
 version = "0.20.0-dev"
 dependencies = [
@@ -805,6 +834,29 @@ dependencies = [
  "rand_distr",
  "serde",
  "thiserror 2.0.28",
+]
+
+[[package]]
+name = "bevy_state"
+version = "0.20.0-dev"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_state_macros",
+ "bevy_utils",
+ "log",
+ "variadics_please",
+]
+
+[[package]]
+name = "bevy_state_macros"
+version = "0.20.0-dev"
+dependencies = [
+ "bevy_macro_utils",
+ "quote",
+ "syn 3.0.15",
 ]
 
 [[package]]
@@ -875,6 +927,26 @@ dependencies = [
  "log",
  "raw-window-handle",
  "serde",
+]
+
+[[package]]
+name = "bevy_world_serialization"
+version = "0.20.0-dev"
+dependencies = [
+ "bevy_app",
+ "bevy_asset",
+ "bevy_camera",
+ "bevy_derive",
+ "bevy_ecs",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_transform",
+ "bevy_utils",
+ "derive_more",
+ "ron",
+ "serde",
+ "thiserror 2.0.28",
+ "uuid",
 ]
 
 [[package]]
@@ -2694,6 +2766,8 @@ dependencies = [
  "simivo-orbit",
  "simivo-physics",
  "simivo-planet",
+ "simivo-save",
+ "simivo-scene",
  "simivo-spatial",
  "simivo-traffic",
 ]
@@ -2721,14 +2795,22 @@ dependencies = [
  "bevy_light",
  "bevy_math",
  "bevy_mesh",
+ "bevy_reflect",
  "bevy_render",
+ "bevy_scene",
+ "bevy_state",
  "bevy_transform",
+ "bevy_world_serialization",
  "rayon",
+ "ron",
+ "serde",
  "simivo-camera",
  "simivo-core",
  "simivo-gpu",
  "simivo-orbit",
  "simivo-planet",
+ "simivo-save",
+ "simivo-scene",
  "wgpu",
 ]
 
@@ -2813,6 +2895,21 @@ dependencies = [
  "font8x8",
  "minifb",
  "simivo",
+]
+
+[[package]]
+name = "simivo-save"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "simivo-scene"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
