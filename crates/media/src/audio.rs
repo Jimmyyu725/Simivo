@@ -217,8 +217,8 @@ impl AudioClip {
         }
 
         let mut samples = Vec::with_capacity(data.len() / 2);
-        for pair in data.chunks_exact(2) {
-            samples.push(i16::from_le_bytes([pair[0], pair[1]]));
+        for &pair in data.as_chunks::<2>().0 {
+            samples.push(i16::from_le_bytes(pair));
         }
 
         Self::new(name, sample_rate, channels, samples).map_err(|_| AssetError::InvalidFormat)

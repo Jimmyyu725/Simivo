@@ -810,9 +810,9 @@ mod tests {
         ];
         for bad_key in bad_keys {
             let err = MediaError::AssetFailed(AssetError::PathTraversal);
-            assert_eq!(validate_asset_key(bad_key), Err(err.clone()), "key={bad_key:?}");
-            assert_eq!(store.insert_loaded(bad_key, AssetKind::RawBytes, vec![1]), Err(err.clone()));
-            assert_eq!(store.request_load(bad_key, AssetKind::RawBytes), Err(err.clone()));
+            assert_eq!(validate_asset_key(bad_key), Err(err), "key={bad_key:?}");
+            assert_eq!(store.insert_loaded(bad_key, AssetKind::RawBytes, vec![1]), Err(err));
+            assert_eq!(store.request_load(bad_key, AssetKind::RawBytes), Err(err));
             assert_eq!(store.load_async(bad_key, AssetKind::RawBytes, || Ok(vec![1])), Err(err));
         }
 

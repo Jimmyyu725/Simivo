@@ -551,9 +551,9 @@ fn asset_path_sandbox_corrupt_oversized_and_dedup_counterexamples() {
     ];
     for bad_key in bad_keys {
         let err = MediaError::AssetFailed(AssetError::PathTraversal);
-        assert_eq!(validate_asset_key(bad_key), Err(err.clone()), "bad_key={bad_key:?}");
-        assert_eq!(store.insert_loaded(bad_key, AssetKind::AudioClip, valid_clip.clone()), Err(err.clone()));
-        assert_eq!(store.request_load(bad_key, AssetKind::AudioClip), Err(err.clone()));
+        assert_eq!(validate_asset_key(bad_key), Err(err), "bad_key={bad_key:?}");
+        assert_eq!(store.insert_loaded(bad_key, AssetKind::AudioClip, valid_clip.clone()), Err(err));
+        assert_eq!(store.request_load(bad_key, AssetKind::AudioClip), Err(err));
         let spawned_clone = Arc::clone(&spawned);
         assert_eq!(
             store.load_async(bad_key, AssetKind::AudioClip, move || {
