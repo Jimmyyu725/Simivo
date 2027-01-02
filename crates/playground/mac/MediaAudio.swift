@@ -52,6 +52,7 @@ final class MediaAudio {
 
     init(allowHardwareOutput: Bool) {
         self.allowHardwareOutput = allowHardwareOutput
+        self.degradedNoDevice = allowHardwareOutput
         self.reason = allowHardwareOutput ? "no-audio-device" : "benchmark-bypass"
         if allowHardwareOutput {
             queue.async { [weak self] in
@@ -106,12 +107,12 @@ final class MediaAudio {
         }
     }
 
-    func resetGeneration(_ generation: Int) {
+    func resetGeneration() {
         guard allowHardwareOutput else { return }
         queue.async { [weak self] in
             guard let self, !self.isStoppedLocked() else { return }
             self.stopAllPlayersOnQueue()
-            self.currentGeneration = generation
+            self.currentGeneration = -1
         }
     }
 

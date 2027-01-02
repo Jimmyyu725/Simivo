@@ -391,7 +391,7 @@ fn sync_asset_events<A, T>(
     for event in events.read() {
         match *event {
             AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => {
-                if let Some((_, simivo_handle)) = handles.get(&id).copied()
+                if let Some(simivo_handle) = handles.get(&id).map(|(_, handle)| *handle)
                     && let Some(asset) = assets.get(id)
                     && matches!(
                         store.state(simivo_handle),
@@ -402,7 +402,7 @@ fn sync_asset_events<A, T>(
                 }
             }
             AssetEvent::Modified { id } => {
-                if let Some((_, simivo_handle)) = handles.get(&id).copied()
+                if let Some(simivo_handle) = handles.get(&id).map(|(_, handle)| *handle)
                     && let Some(asset) = assets.get(id)
                 {
                     match store.state(simivo_handle) {
@@ -437,7 +437,9 @@ fn sync_asset_failures<A, T>(
     for failure in failures.read() {
         let asset_error = map_load_error(&failure.error);
         let key = if let Some((registered_key, simivo_handle)) = handles.get(&failure.id) {
-            let _ = store.complete_load(*simivo_handle, Err(asset_error));
+            if store.state(*simivo_handle) != LoadState::Loaded {
+                let _ = store.complete_load(*simivo_handle, Err(asset_error));
+            }
             registered_key.clone()
         } else {
             failure.path.to_string()

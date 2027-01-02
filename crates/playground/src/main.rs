@@ -164,9 +164,10 @@ impl Host {
             if v2 {
                 receipt["applyNS"] = (start.elapsed().as_nanos() as u64).into();
                 if receipt["ok"].as_bool() == Some(true) {
+                    let affected = receipt["affected"].as_u64().unwrap_or(0);
                     match receipt["action"].as_str() {
-                        Some("move" | "order") => accepted_orders += 1,
-                        Some("attack") => accepted_attacks += 1,
+                        Some("move" | "order") if affected > 0 => accepted_orders += 1,
+                        Some("attack") if affected > 0 => accepted_attacks += 1,
                         Some("jam") => accepted_jams += 1,
                         _ => {}
                     }

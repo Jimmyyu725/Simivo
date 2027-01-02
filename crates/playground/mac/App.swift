@@ -311,7 +311,7 @@ final class Playground: NSView, MTKViewDelegate {
         inputMs = 0
         prior = nil
         clock = MotionClock()
-        mediaAudio.resetGeneration(epochID + 1)
+        mediaAudio.resetGeneration()
         epochID += 1
         config = scene
         needsReset = true

@@ -158,7 +158,7 @@ impl AudioClip {
         }
         let riff_size = read_u32_le(bytes, 4).and_then(|v| usize::try_from(v).ok()).ok_or(AssetError::InvalidFormat)?;
         let riff_end = 8usize.checked_add(riff_size).ok_or(AssetError::InvalidFormat)?;
-        if riff_end < 12 || riff_end > bytes.len() {
+        if !(12..=bytes.len()).contains(&riff_end) {
             return Err(AssetError::InvalidFormat);
         }
 
@@ -1358,7 +1358,7 @@ mod tests {
         float_fmt[20..22].copy_from_slice(&3u16.to_le_bytes()); // IEEE float instead of PCM=1
         assert_eq!(AudioClip::from_wav_bytes("float", &float_fmt), Err(AssetError::InvalidFormat));
 
-        let mut eight_bit = wav.clone();
+        let mut eight_bit = wav;
         eight_bit[34..36].copy_from_slice(&8u16.to_le_bytes());
         assert_eq!(AudioClip::from_wav_bytes("8bit", &eight_bit), Err(AssetError::InvalidFormat));
 
