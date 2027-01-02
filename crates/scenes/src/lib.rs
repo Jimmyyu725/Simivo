@@ -1,8 +1,21 @@
-//! Window-free fixed-step access to the existing City, Battle and Sandbox worlds.
+//! Window-free fixed-step access to the City, Battle, Sandbox and Evacuation worlds.
 //! An application owns wall time: pause by not calling [`Simulation::step`].
+pub mod evacuation;
+pub mod evacuation_media;
 pub mod replay;
+pub mod save_support;
 mod snapshot;
 mod types;
+pub use evacuation::{EvacuationSnapshot, EvacuationWorld};
+pub use evacuation_media::{
+    EvacuationMediaFeedback, EvacuationMediaHandles, EvacuationMediaReport, EvacuationMediaStep,
+};
+pub use save_support::{
+    EVACUATION_COMPACT_SCENE_ID, EVACUATION_DEFAULT_SEED, EVACUATION_RULES_VERSION, EVACUATION_SAVE_SCHEMA,
+    EVACUATION_SAVE_SCHEMA_VERSION, EVACUATION_SCENE_ID, EVACUATION_STEP_NS, EvacuationDelayedEvent, EvacuationHookLog,
+    EvacuationHookRecord, EvacuationHostError, EvacuationQueuedOrder, EvacuationSavePayload, EvacuationSceneEntry,
+    EvacuationSceneHost, SavedActor, SavedMotion,
+};
 pub use snapshot::*;
 pub use types::*;
 
@@ -19,6 +32,7 @@ enum Engine {
     City(Box<City>),
     Battle(Box<Battle>),
     Sandbox(World),
+    Evacuation(Box<EvacuationWorld>),
 }
 
 /// Commands are applied in call order at the boundary before the next step.
@@ -33,6 +47,7 @@ pub struct Simulation {
     selected_hash: OnceLock<u64>,
     formation: Formation,
     fog: Vec<u8>,
+    evacuation_field: Vec<u8>,
     queues: Vec<u32>,
     projectiles: Vec<Effect>,
     impacts: Vec<Effect>,
@@ -41,15 +56,15 @@ pub struct Simulation {
 
 impl Simulation {
     pub fn new(scenario: Scenario) -> Result<Self, String> {
-        Self::with_rules(scenario, false)
+        Self::with_rules(scenario, false, 1)
     }
 
     /// Use the historical simulation only when validating an unmodified v1 recording.
     pub(crate) fn new_legacy(scenario: Scenario) -> Result<Self, String> {
-        Self::with_rules(scenario, true)
+        Self::with_rules(scenario, true, 1)
     }
 
-    fn with_rules(scenario: Scenario, legacy: bool) -> Result<Self, String> {
+    fn with_rules(scenario: Scenario, legacy: bool, generation: u64) -> Result<Self, String> {
         let (engine, count) = match scenario {
             Scenario::City { entities, vehicles }
                 if (4096..=1_000_000).contains(&entities)
@@ -67,6 +82,12 @@ impl Simulation {
             Scenario::Sandbox { units } if (1..=1_000_000).contains(&units) => {
                 (Engine::Sandbox(World::new(units)), units)
             }
+            Scenario::Evacuation { civilians, rescuers }
+                if (4..=10_000).contains(&civilians) && (2..=2_000).contains(&rescuers) =>
+            {
+                let evac = EvacuationWorld::new(civilians, rescuers, generation)?;
+                (Engine::Evacuation(Box::new(evac)), rescuers + civilians)
+            }
             _ => return Err("invalid population for scenario".into()),
         };
         let actors =
@@ -81,10 +102,11 @@ impl Simulation {
             selected_hash: OnceLock::new(),
             formation: Formation::Box,
             fog: Vec::new(),
+            evacuation_field: Vec::new(),
             queues: Vec::new(),
             projectiles: Vec::new(),
             impacts: Vec::new(),
-            metrics: Metrics { generation: 1, ..Default::default() },
+            metrics: Metrics { generation, ..Default::default() },
         };
         sim.refresh();
         sim.metrics.state_hash = 0;
@@ -94,10 +116,17 @@ impl Simulation {
     /// Construct the replacement first. A rejected configuration leaves the live world intact.
     pub fn reset(&mut self, scenario: Scenario) -> Result<(), String> {
         let generation = self.metrics.generation.checked_add(1).ok_or("world generation exhausted")?;
-        let mut next = Self::with_rules(scenario, self.legacy)?;
-        next.metrics.generation = generation;
+        let next = Self::with_rules(scenario, self.legacy, generation)?;
         *self = next;
         Ok(())
+    }
+
+    /// Create a deterministic headless `simivo-media` feedback controller bound to an Evacuation simulation.
+    pub fn create_evacuation_media(&self) -> Result<EvacuationMediaFeedback, String> {
+        if !matches!(self.scenario, Scenario::Evacuation { .. }) {
+            return Err("active scenario is not evacuation".into());
+        }
+        EvacuationMediaFeedback::new(self.metrics.generation).map_err(|err| err.to_string())
     }
 
     pub fn scenario(&self) -> Scenario {
@@ -118,6 +147,10 @@ impl Simulation {
     /// Team A visibility. Row-major 128 × 128 cells, or empty outside battle.
     pub fn fog(&self) -> &[u8] {
         &self.fog
+    }
+    /// Evacuation live field grid. Row-major 128 × 128 cells, or empty outside evacuation.
+    pub fn evacuation_field(&self) -> &[u8] {
+        &self.evacuation_field
     }
     /// City FIFO population after transfers. These are not denied departures.
     pub fn queues(&self) -> &[u32] {
@@ -149,6 +182,7 @@ impl Simulation {
             Engine::City(c) => c.step(tick),
             Engine::Battle(b) => b.step(tick),
             Engine::Sandbox(s) => s.step(),
+            Engine::Evacuation(e) => e.step(tick),
         }
     }
 
@@ -221,6 +255,41 @@ impl Simulation {
                     a.pos = u.pos;
                 }
             }
+            Engine::Evacuation(e) => {
+                let rescuers = e.rescuer_count();
+                m.state_hash = e.state_hash();
+                m.queued = e.sheltering_count();
+                m.moving = e.moved_count();
+                m.arrived = e.evacuated_count();
+                m.engaged = [e.active_debris_count(), e.cleared_debris_count()];
+                m.jam = e.aftershock();
+                for ((a, history), pos) in
+                    self.actors[..rescuers].iter_mut().zip(&mut self.motion[..rescuers]).zip(e.rescuer_positions())
+                {
+                    let next = pos.to_f32_array();
+                    *history = Motion::between(a.pos, next, m.tick != 0, 8.0);
+                    a.pos = next;
+                    a.team = 0;
+                    a.vehicle = true;
+                    a.hp = 100;
+                    a.visible = true;
+                }
+                for ((a, history), (pos, state)) in
+                    self.actors[rescuers..].iter_mut().zip(&mut self.motion[rescuers..]).zip(e.civilian_views())
+                {
+                    let old = *a;
+                    let next = pos.to_f32_array();
+                    let visible = state != evacuation::CivilianState::Evacuated;
+                    *history = Motion::between(old.pos, next, m.tick != 0 && visible && old.visible, 8.0);
+                    a.pos = next;
+                    a.team = 1;
+                    a.vehicle = false;
+                    a.hp = state.hp_encoding();
+                    a.visible = visible;
+                }
+                self.evacuation_field.resize(e.field().len(), 0);
+                self.evacuation_field.copy_from_slice(e.field());
+            }
         }
     }
 
@@ -289,6 +358,7 @@ impl Simulation {
                     }
                     Engine::City(c) => c.set_jam(on),
                     Engine::Battle(_) => return Err("battle does not have traffic".into()),
+                    Engine::Evacuation(e) => e.set_aftershock(on),
                 }
                 let changed = self.metrics.jam != on;
                 self.metrics.jam = on;
@@ -317,6 +387,10 @@ impl Simulation {
                 if ids.is_empty() {
                     return Ok(0);
                 }
+                if let Engine::Evacuation(e) = &mut self.engine {
+                    e.order_rescuers(ids, to);
+                    return Ok(ids.len());
+                }
                 let layout = Layout::new(self.formation, to, ids.len(), extent);
                 let targets = ids.iter().enumerate().map(|(slot, &id)| (id, layout.at(slot)));
                 match &mut self.engine {
@@ -333,10 +407,14 @@ impl Simulation {
                             assert!(s.order_unit(id, pos));
                         }
                     }
+                    Engine::Evacuation(_) => unreachable!(),
                 }
                 Ok(ids.len())
             }
             Command::Attack { target } => {
+                if matches!(self.engine, Engine::Evacuation(_)) {
+                    return Err("evacuation is a non-combat scenario".into());
+                }
                 let Engine::Battle(b) = &mut self.engine else { return Err("attack requires battle".into()) };
                 let target = target as usize;
                 if !self.actors.get(target).is_some_and(|a| a.visible && a.hp > 0 && a.team == 1) {

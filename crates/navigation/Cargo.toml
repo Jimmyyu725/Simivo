@@ -1,0 +1,20 @@
+[package]
+name = "simivo-navigation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Deterministic grid pathfinding, dynamic obstacle deltas, batched flow fields, and crowd avoidance for Simivo"
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dependencies]
+simivo-spatial = { path = "../spatial" }
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

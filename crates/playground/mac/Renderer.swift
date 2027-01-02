@@ -133,14 +133,18 @@ final class Renderer {
         enc.setVertexBuffer(packet.field, offset: 0, index: 4)
         enc.setVertexBuffer(pair.points, offset: 0, index: 5)
         enc.setVertexBuffer(pair.motion, offset: 0, index: 6)
-        // City exports the vehicle prefix first. Paint it over pedestrians at all zoom levels.
-        let cars = packet.info.scene == "city" ? packet.info.count / 10 : 0
+        // City exports vehicles first; Evacuation exports rescuers first.
+        // Paint the priority prefix over the crowd at all zoom levels.
         let end = packet.info.markers - packet.info.hits
-        if end > cars {
-            enc.drawPrimitives(type: .point, vertexStart: cars, vertexCount: end - cars)
+        let topPrefix =
+            packet.info.scene == "city"
+            ? packet.info.count / 10
+            : (packet.info.scene == "evacuation" ? max(0, min(packet.info.alive.first ?? 0, end)) : 0)
+        if end > topPrefix {
+            enc.drawPrimitives(type: .point, vertexStart: topPrefix, vertexCount: end - topPrefix)
         }
-        if cars > 0 {
-            enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: cars)
+        if topPrefix > 0 {
+            enc.drawPrimitives(type: .point, vertexStart: 0, vertexCount: topPrefix)
         }
         // Flashes are occurrence events, not actors. A batch is appended only
         // once at publication, regardless of how many times the frame is shown.

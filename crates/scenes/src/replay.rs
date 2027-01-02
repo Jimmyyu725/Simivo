@@ -78,6 +78,7 @@ fn row(sim: &Simulation, step: usize, inputs: &[Input], affected: usize) -> Stri
         Scenario::Battle { .. } => "battle",
         Scenario::City { .. } => "city",
         Scenario::Sandbox { .. } => "sandbox",
+        Scenario::Evacuation { .. } => "evacuation",
     };
     let order = digest(serde_json::to_vec(inputs).expect("validated finite inputs"));
     format!(

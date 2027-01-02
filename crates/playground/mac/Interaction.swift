@@ -21,7 +21,7 @@ extension Playground {
     func action(_ key: String) {
         record("action-before", ["action": key])
         switch key {
-        case "city", "sandbox", "battle":
+        case "city", "sandbox", "battle", "evacuation":
             if config.scene != key {
                 var next = Scenario(scene: key)
                 next.count = next.sizes[0]
@@ -34,7 +34,9 @@ extension Playground {
         case "population":
             let menu = NSMenu()
             for n in config.sizes {
-                let title = num(n) + (config.battle ? "  ·  每方 " + num(n / 2) : " 个单位")
+                let title =
+                    num(n)
+                    + (config.battle ? "  ·  每方 " + num(n / 2) : (config.evacuation ? " 名人员" : " 个单位"))
                 let item = menu.addItem(withTitle: title, action: #selector(population(_:)), keyEquivalent: "")
                 item.target = self
                 item.tag = n
@@ -44,6 +46,11 @@ extension Playground {
         case "reset": load(config)
         case "pause": changePause(!paused)
         case "motion": smoothing.toggle()
+        case "mute":
+            audioMuted.toggle()
+            mediaAudio.setMuted(audioMuted)
+            feedbackError = false
+            feedback = audioMuted ? "已静音（模拟与排程继续）" : "已开启音效输出"
         case "step":
             changePause(true)
             singles += 1
@@ -71,11 +78,11 @@ extension Playground {
             alert.messageText = "操作指南"
             alert.informativeText = """
                 滚轮或触控板缩放，WASD 或中键拖动画面，F 查看全图。
-                左键框选，右键移动；会战中按住 Shift 右键指定可见敌军。城市中车辆按路网行驶，只能指挥行人。
+                左键框选，右键移动；会战中按住 Shift 右键指定可见敌军。城市中车辆按路网行驶，只能指挥行人。疏散中左键框选救援队，右键派遣清障或护送受困平民。
 
-                空格 暂停或继续    N 单步    − / + 调速
-                J 制造或解除拥堵    R 重置    Esc 关闭
-                1 城市    2 会战    3 沙盒
+                空格 暂停或继续    N 单步    − / + 调速    M 静音切换
+                J 制造或解除拥堵（疏散：触发余震或解除险情）    R 重置    Esc 关闭
+                1 城市    2 会战    3 沙盒    4 疏散
                 会战：Z 方阵    X 横队    C 楔形    G 交战区    V 迷雾    H 血条
                 缩放至近景查看血条。V 仅切换地表暗幕，不显示隐蔽目标。I 切换平滑。
                 """
@@ -112,8 +119,8 @@ extension Playground {
             }
             let names = [
                 " ": "pause", "n": "step", "-": "slower", "=": "faster", "+": "faster",
-                "i": "motion", "1": "city", "2": "battle", "3": "sandbox", "j": "jam", "f": "fit", "g": "front",
-                "r": "reset",
+                "i": "motion", "m": "mute", "1": "city", "2": "battle", "3": "sandbox", "4": "evacuation", "j": "jam",
+                "f": "fit", "g": "front", "r": "reset",
                 "v": "fog", "h": "health", "z": "box", "x": "line", "c": "wedge", "\u{7f}": "clear",
             ]
             if let key = names[k] {

@@ -1,0 +1,16 @@
+[package]
+name = "simivo-save"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Versioned, checksummed, atomic single-player save/load, schema migrations, entity remapping, and runtime state restoration for Simivo"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -51,6 +51,7 @@ impl Simulation {
                 Scenario::City { .. } => 1,
                 Scenario::Battle { .. } => 2,
                 Scenario::Sandbox { .. } => 3,
+                Scenario::Evacuation { .. } => 4,
             },
             world_generation: self.metrics.generation,
             previous_tick,

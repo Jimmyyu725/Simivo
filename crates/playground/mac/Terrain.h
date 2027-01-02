@@ -958,6 +958,212 @@ inline float3 pgBattleGround(
     return saturate(c);
 }
 
+inline uchar pgEvacCell(device const uchar* grid, int ix, int iy) {
+    uint x = uint(clamp(ix, 0, 127));
+    uint y = uint(clamp(iy, 0, 127));
+    return grid[y * 128u + x];
+}
+
+// Architectural disaster-district ground driven by the 128x128 Evacuation bitfield
+// (16 world units per cell): bit0=static wall, bit1=dynamic debris barricade,
+// bit2=smoke/heat hazard, bit3=safe-haven sanctuary, bits4..7=crowd/distress density (0..15).
+inline float3 pgEvacuationGround(
+    float2 p,
+    float zoom,
+    float scale,
+    device const uchar* grid,
+    bool aftershock
+) {
+    float z = max(zoom, 1e-4f);
+    float s = max(scale, 0.5f);
+    float worldPerPx = 1.0f / z;
+    float cellPx = 16.0f * z;
+    float lodCell = smoothstep(5.0f, 14.0f, cellPx);
+    float lodDetail = smoothstep(14.0f, 34.0f, cellPx);
+
+    float2 gCoord = p * (1.0f / 16.0f);
+    int ix = clamp(int(floor(gCoord.x)), 0, 127);
+    int iy = clamp(int(floor(gCoord.y)), 0, 127);
+    float2 uv = saturate(gCoord - float2(float(ix), float(iy)));
+
+    uint val = uint(pgEvacCell(grid, ix, iy));
+    bool isWall = (val & 1u) != 0u;
+    bool isDebris = (val & 2u) != 0u;
+    bool isHazard = (val & 4u) != 0u;
+    bool isSafe = (val & 8u) != 0u;
+
+    // 1. Base blueprint / poured-concrete district floor (moire-free 16u and 128u grid).
+    int2 bayId = int2(clamp(floor(p * (1.0f / 128.0f)), 0.0f, 15.0f));
+    float4 bayRand = pgRand4(bayId + int2(709, 353));
+    float3 c = mix(float3(0.052f, 0.078f, 0.108f), float3(0.068f, 0.098f, 0.132f), bayRand.x);
+
+    if (lodDetail > 0.01f) {
+        float grain = pgNoiseD(p * (1.0f / 11.0f) + float2(5.3f, 11.7f)).x;
+        c *= 1.0f + (grain - 0.5f) * 0.065f * lodDetail;
+    }
+
+    float fineW = max(0.32f, 0.48f * s * worldPerPx);
+    float bayW = max(0.85f, 0.85f * s * worldPerPx);
+    float fineGrid = pgGrid2(gCoord, float2(fineW * (1.0f / 16.0f)), float2(worldPerPx * (1.0f / 16.0f)));
+    float bayGrid = pgGrid2(p * (1.0f / 128.0f), float2(bayW * (1.0f / 128.0f)), float2(worldPerPx * (1.0f / 128.0f)));
+    c += float3(0.020f, 0.036f, 0.050f) * fineGrid * lodCell * 0.82f;
+    c += float3(0.040f, 0.074f, 0.096f) * bayGrid * 0.90f;
+
+    // 2. Smooth bilinear crowd / distress density + hazard presence from clamped neighbor cells.
+    float2 bc = gCoord - 0.5f;
+    int2 b0 = int2(floor(bc));
+    float2 bf = saturate(bc - float2(b0));
+    uint v00 = uint(pgEvacCell(grid, b0.x, b0.y));
+    uint v10 = uint(pgEvacCell(grid, b0.x + 1, b0.y));
+    uint v01 = uint(pgEvacCell(grid, b0.x, b0.y + 1));
+    uint v11 = uint(pgEvacCell(grid, b0.x + 1, b0.y + 1));
+
+    float d00 = float((v00 >> 4u) & 15u) * (1.0f / 15.0f);
+    float d10 = float((v10 >> 4u) & 15u) * (1.0f / 15.0f);
+    float d01 = float((v01 >> 4u) & 15u) * (1.0f / 15.0f);
+    float d11 = float((v11 >> 4u) & 15u) * (1.0f / 15.0f);
+    float smoothDens = mix(mix(d00, d10, bf.x), mix(d01, d11, bf.x), bf.y);
+    float cellDens = float((val >> 4u) & 15u) * (1.0f / 15.0f);
+    float dens = max(smoothDens, cellDens * 0.65f);
+
+    if (!isWall && !isDebris && dens > 0.01f) {
+        float warm = smoothstep(0.06f, 0.88f, dens);
+        c = mix(c, float3(0.165f, 0.145f, 0.105f), warm * 0.42f);
+    }
+
+    // 3. Perimeter safe-haven exit sanctuary (bit 3): emerald-teal zone + crisp outer frame.
+    if (isSafe && !isWall && !isDebris) {
+        bool sL = (ix > 0) && ((uint(pgEvacCell(grid, ix - 1, iy)) & 8u) != 0u);
+        bool sR = (ix < 127) && ((uint(pgEvacCell(grid, ix + 1, iy)) & 8u) != 0u);
+        bool sT = (iy > 0) && ((uint(pgEvacCell(grid, ix, iy - 1)) & 8u) != 0u);
+        bool sB = (iy < 127) && ((uint(pgEvacCell(grid, ix, iy + 1)) & 8u) != 0u);
+
+        float3 safeFloor = float3(0.052f, 0.228f, 0.188f);
+        if (lodCell > 0.01f) {
+            float diag = pgPulse1((p.x - p.y) * (1.0f / 10.0f), 0.22f, worldPerPx * (1.0f / 10.0f));
+            safeFloor += float3(0.028f, 0.095f, 0.075f) * diag * lodCell;
+        }
+        c = mix(c, safeFloor, 0.86f);
+
+        float edgeDist = 99.0f;
+        if (!sL) edgeDist = min(edgeDist, uv.x);
+        if (!sR) edgeDist = min(edgeDist, 1.0f - uv.x);
+        if (!sT) edgeDist = min(edgeDist, uv.y);
+        if (!sB) edgeDist = min(edgeDist, 1.0f - uv.y);
+        if (edgeDist < 1.0f) {
+            float frame = pgAaStroke(edgeDist * cellPx, max(0.85f * s, 0.09f * cellPx));
+            float innerGlow = 1.0f - smoothstep(0.0f, 0.42f, edgeDist);
+            c = mix(c, float3(0.28f, 0.92f, 0.72f), max(frame * 0.88f, innerGlow * 0.24f));
+        }
+    }
+
+    // 4. Cast SE drop shadows onto floor from neighboring static walls & debris barricades.
+    if (!isWall && !isDebris) {
+        bool occL = (ix > 0) && ((uint(pgEvacCell(grid, ix - 1, iy)) & 3u) != 0u);
+        bool occT = (iy > 0) && ((uint(pgEvacCell(grid, ix, iy - 1)) & 3u) != 0u);
+        bool occTL = (ix > 0 && iy > 0) && ((uint(pgEvacCell(grid, ix - 1, iy - 1)) & 3u) != 0u);
+        float sh = 0.0f;
+        if (occL) sh = max(sh, 1.0f - smoothstep(0.0f, 0.26f, uv.x));
+        if (occT) sh = max(sh, 1.0f - smoothstep(0.0f, 0.26f, uv.y));
+        if (occTL) sh = max(sh, (1.0f - smoothstep(0.0f, 0.26f, uv.x)) * (1.0f - smoothstep(0.0f, 0.26f, uv.y)));
+        c *= mix(1.0f, 0.48f, sh * 0.85f);
+    }
+
+    // 5. Static structural walls (bit 0): beveled slate-steel masonry merged across wall neighbors.
+    if (isWall) {
+        bool wL = (ix > 0) && ((uint(pgEvacCell(grid, ix - 1, iy)) & 1u) != 0u);
+        bool wR = (ix < 127) && ((uint(pgEvacCell(grid, ix + 1, iy)) & 1u) != 0u);
+        bool wT = (iy > 0) && ((uint(pgEvacCell(grid, ix, iy - 1)) & 1u) != 0u);
+        bool wB = (iy < 127) && ((uint(pgEvacCell(grid, ix, iy + 1)) & 1u) != 0u);
+
+        float4 wr = pgRand4(int2(ix, iy) + int2(19, 43));
+        float3 wallCol = mix(float3(0.145f, 0.205f, 0.268f), float3(0.178f, 0.246f, 0.312f), wr.x * 0.55f + 0.25f);
+        if (lodDetail > 0.01f) {
+            float rib = pgPulse1((p.x + p.y) * (1.0f / 8.0f), 0.18f, worldPerPx * (1.0f / 8.0f));
+            wallCol *= 1.0f - 0.10f * rib * lodDetail;
+        }
+
+        float bevelW = clamp(0.14f + 0.65f / max(cellPx, 2.0f), 0.14f, 0.30f);
+        float nwBevel = max(
+            !wL ? (1.0f - smoothstep(0.0f, bevelW, uv.x)) : 0.0f,
+            !wT ? (1.0f - smoothstep(0.0f, bevelW, uv.y)) : 0.0f
+        );
+        float seBevel = max(
+            !wR ? (1.0f - smoothstep(0.0f, bevelW, 1.0f - uv.x)) : 0.0f,
+            !wB ? (1.0f - smoothstep(0.0f, bevelW, 1.0f - uv.y)) : 0.0f
+        );
+        wallCol += float3(0.095f, 0.132f, 0.168f) * nwBevel;
+        wallCol -= float3(0.062f, 0.082f, 0.102f) * seBevel;
+
+        float expDist = 99.0f;
+        if (!wL) expDist = min(expDist, uv.x);
+        if (!wR) expDist = min(expDist, 1.0f - uv.x);
+        if (!wT) expDist = min(expDist, uv.y);
+        if (!wB) expDist = min(expDist, 1.0f - uv.y);
+        if (expDist < 1.0f) {
+            float rim = pgAaStroke(expDist * cellPx, 0.65f * s);
+            wallCol = mix(wallCol, float3(0.34f, 0.46f, 0.57f), rim * 0.62f);
+        }
+        c = wallCol;
+    }
+
+    // 6. Dynamic collapsed debris barricades (bit 1): hazard-striped rust/amber rubble blocks.
+    if (isDebris) {
+        bool dL = (ix > 0) && ((uint(pgEvacCell(grid, ix - 1, iy)) & 2u) != 0u);
+        bool dR = (ix < 127) && ((uint(pgEvacCell(grid, ix + 1, iy)) & 2u) != 0u);
+        bool dT = (iy > 0) && ((uint(pgEvacCell(grid, ix, iy - 1)) & 2u) != 0u);
+        bool dB = (iy < 127) && ((uint(pgEvacCell(grid, ix, iy + 1)) & 2u) != 0u);
+
+        float rubble = pgNoiseD(p * (1.0f / 5.5f) + float2(13.1f, 29.7f)).x;
+        float3 rustCore = mix(float3(0.34f, 0.16f, 0.085f), float3(0.62f, 0.31f, 0.12f), rubble);
+        float stripe = pgPulse1((p.x + p.y) * (1.0f / 7.5f), 0.46f, worldPerPx * (1.0f / 7.5f));
+        float3 hazardCol = mix(float3(0.22f, 0.12f, 0.075f), float3(0.96f, 0.59f, 0.14f), stripe);
+        float3 debrisCol = mix(rustCore, hazardCol, 0.52f + 0.24f * lodCell);
+
+        float expDist = 99.0f;
+        if (!dL) expDist = min(expDist, uv.x);
+        if (!dR) expDist = min(expDist, 1.0f - uv.x);
+        if (!dT) expDist = min(expDist, uv.y);
+        if (!dB) expDist = min(expDist, 1.0f - uv.y);
+        if (expDist < 1.0f) {
+            float rim = pgAaStroke(expDist * cellPx, max(0.80f * s, 0.10f * cellPx));
+            debrisCol = mix(debrisCol, float3(1.0f, 0.74f, 0.24f), rim * 0.85f);
+        }
+        c = debrisCol;
+    }
+
+    // 7. Smoke / heat hazard sensor zone (bit 2): layered warm crimson-amber cloud glow.
+    float h00 = (v00 & 4u) != 0u ? 1.0f : 0.0f;
+    float h10 = (v10 & 4u) != 0u ? 1.0f : 0.0f;
+    float h01 = (v01 & 4u) != 0u ? 1.0f : 0.0f;
+    float h11 = (v11 & 4u) != 0u ? 1.0f : 0.0f;
+    float smoothHaz = mix(mix(h00, h10, bf.x), mix(h01, h11, bf.x), bf.y);
+    float haz = max(smoothHaz, isHazard ? 0.62f : 0.0f);
+    if (haz > 0.01f) {
+        float plume0 = pgNoiseD(p * (1.0f / 42.0f) + float2(7.7f, 19.3f)).x;
+        float plume1 = pgNoiseD(p * (1.0f / 17.0f) + float2(31.2f, 4.9f)).x;
+        float cloud = saturate(0.45f + 0.40f * plume0 + 0.22f * plume1);
+        float surge = aftershock ? 1.28f : 1.0f;
+        float3 smokeOuter = float3(0.54f, 0.15f, 0.075f);
+        float3 heatInner = float3(0.95f, 0.38f, 0.11f);
+        float3 hazCol = mix(smokeOuter, heatInner, saturate(haz * cloud * surge));
+        float blendA = saturate(haz * (isWall ? 0.30f : 0.64f) * (0.72f + 0.28f * cloud) * (aftershock ? 1.15f : 1.0f));
+        c = mix(c, hazCol, blendA);
+        if (isHazard && !isWall) {
+            c += float3(0.18f, 0.055f, 0.015f) * cloud * (aftershock ? 1.35f : 0.75f);
+        }
+    }
+
+    // Subtle seismic surge perimeter cue when aftershock is active.
+    if (aftershock) {
+        float2 edgeMin = min(p, float2(2048.0f) - p);
+        float borderBand = 1.0f - smoothstep(0.0f, 52.0f, min(edgeMin.x, edgeMin.y));
+        c += float3(0.16f, 0.055f, 0.018f) * borderBand;
+    }
+
+    return saturate(c);
+}
+
 inline float3 pgGround(
     float2 p,
     float zoom,
@@ -973,6 +1179,9 @@ inline float3 pgGround(
     }
     if (mode == 1u) {
         return pgBattleGround(p, zoom, scale, grid, fog, dense);
+    }
+    if (mode == 3u) {
+        return pgEvacuationGround(p, zoom, scale, grid, jam);
     }
     return pgSandboxGround(p, zoom, scale, jam);
 }
