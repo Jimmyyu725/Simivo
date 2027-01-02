@@ -79,11 +79,11 @@ impl Coord2 {
         (self.x.abs_diff(other.x) as u64) + (self.y.abs_diff(other.y) as u64)
     }
 
-    /// Overflow-safe squared Euclidean distance.
+    /// Overflow-safe squared Euclidean distance (saturates at `u64::MAX`).
     pub const fn dist_sq(self, other: Self) -> u64 {
         let dx = self.x.abs_diff(other.x) as u64;
         let dy = self.y.abs_diff(other.y) as u64;
-        dx * dx + dy * dy
+        (dx * dx).saturating_add(dy * dy)
     }
 
     /// Overflow-safe Chebyshev distance.
@@ -260,5 +260,27 @@ impl Hasher64 {
 impl Default for Hasher64 {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coord2_metrics_and_nearest_in_handle_extremes_without_overflow() {
+        let min = Coord2::new(i32::MIN, i32::MIN);
+        let max = Coord2::new(i32::MAX, i32::MAX);
+        assert_eq!(min.dist_sq(max), u64::MAX);
+        assert_eq!(min.manhattan(max), u64::from(u32::MAX) * 2);
+        assert_eq!(min.chebyshev(max), u64::from(u32::MAX));
+
+        let edge_fp = Footprint2::rect(Coord2::new(i32::MAX - 2, i32::MAX - 2), 10, 10);
+        assert_eq!(max.nearest_in(edge_fp), max);
+        assert_eq!(Coord2::new(0, 0).nearest_in(Footprint2::square(Coord2::new(5, 5), 0)), Coord2::new(0, 0));
+
+        let handle = ScopedHandle::new(2, SubjectId(77));
+        assert_eq!(handle.resolve(2), Ok(SubjectId(77)));
+        assert_eq!(handle.resolve(3), Err(AiError::StaleEpoch { expected: 3, got: 2 }));
     }
 }

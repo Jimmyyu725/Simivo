@@ -203,7 +203,9 @@ impl<S: Copy + Eq> StateMachine<S> {
         tick: SimTick,
         out: &mut Out,
     ) -> Result<(), AiError> {
-        self.apply_transition(Transition::new(to, reason), ctx, handler, tick, out)
+        self.apply_transition(Transition::new(to, reason), ctx, handler, tick, out)?;
+        self.last_tick = Some(self.last_tick.map_or(tick, |prev| prev.max(tick)));
+        Ok(())
     }
 
     /// Advance one tick:

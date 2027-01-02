@@ -178,7 +178,10 @@ impl<E> EventBus<E> {
 
     pub fn digest_with(&self, mut mix_payload: impl FnMut(&mut Hasher64, &E)) -> u64 {
         let mut h = Hasher64::new();
+        h.mix_bool(self.epoch.is_some());
         h.mix_u64(self.epoch.unwrap_or(0));
+        h.mix_bool(self.last_tick.is_some());
+        h.mix_u64(self.last_tick.unwrap_or(0));
         h.mix_u64(self.next_seq);
         h.mix_u64(self.dropped);
         h.mix_u64(self.events.len() as u64);

@@ -651,8 +651,7 @@ fn stealth_no_hidden_handle_leak_and_ghost_disproof() {
 // ---------------------------------------------------------------------------
 
 fn permutations<T: Clone>(base: &[T]) -> Vec<Vec<T>> {
-    let mut out = Vec::new();
-    out.push(base.to_vec());
+    let mut out = vec![base.to_vec()];
 
     let mut rev = base.to_vec();
     rev.reverse();

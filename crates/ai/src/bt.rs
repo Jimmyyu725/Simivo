@@ -1297,7 +1297,7 @@ mod tests {
         assert_eq!(state.tick(&tree, &mut ctx, &mut h, 1, 11), Ok(BtStatus::Success));
 
         // Only the two actively running leaves received abort_action, in left-to-right order.
-        assert_eq!(ctx.abort_calls, vec![(Act::C, AbortReason::Preempted, 11), (Act::D, AbortReason::Preempted, 11),]);
+        assert_eq!(ctx.abort_calls, vec![(Act::C, AbortReason::Preempted, 11), (Act::D, AbortReason::Preempted, 11)]);
         assert!(state.active_nodes().is_empty());
 
         // Verify strict innermost-first post-order Aborted trace events.
