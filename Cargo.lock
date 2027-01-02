@@ -2757,11 +2757,13 @@ name = "simivo"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "serde_json",
  "simivo-ai",
  "simivo-bevy",
  "simivo-camera",
  "simivo-core",
  "simivo-gpu",
+ "simivo-media",
  "simivo-navigation",
  "simivo-orbit",
  "simivo-physics",
@@ -2807,9 +2809,11 @@ dependencies = [
  "rayon",
  "ron",
  "serde",
+ "serde_json",
  "simivo-camera",
  "simivo-core",
  "simivo-gpu",
+ "simivo-media",
  "simivo-orbit",
  "simivo-planet",
  "simivo-save",
@@ -2847,6 +2851,13 @@ dependencies = [
  "image",
  "pollster",
  "wgpu",
+]
+
+[[package]]
+name = "simivo-media"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -2889,6 +2900,7 @@ dependencies = [
  "bytemuck",
  "serde",
  "serde_json",
+ "simivo-media",
  "simivo-scenes",
 ]
 

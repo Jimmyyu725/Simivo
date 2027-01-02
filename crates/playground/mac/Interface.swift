@@ -81,6 +81,7 @@ extension Playground {
             Hit(name: "slower", rect: NSRect(x: 197, y: bar, width: 32, height: 34)),
             Hit(name: "faster", rect: NSRect(x: 291, y: bar, width: 32, height: 34)),
             Hit(name: "motion", rect: NSRect(x: 342, y: bar, width: 78, height: 34)),
+            Hit(name: "mute", rect: NSRect(x: 428, y: bar, width: 72, height: 34)),
             Hit(name: "out", rect: NSRect(x: mapRect.width - 165, y: bar, width: 32, height: 34)),
             Hit(name: "in", rect: NSRect(x: mapRect.width - 82, y: bar, width: 32, height: 34)),
             Hit(name: "fit", rect: NSRect(x: mapRect.width - 44, y: bar, width: 32, height: 34)),
@@ -201,7 +202,58 @@ extension Playground {
         if sy + 60 < end {
             label(feedback, x, sy + 35, w, 12, feedbackError ? Paint.coral : Paint.faint, .medium)
         }
-        if sy + 95 < end {
+        let my = sy + 58
+        var mediaShown = false
+        if let m = info?.media, my + 40 < end {
+            mediaShown = true
+            rule(x, my, w)
+            let statsText = "资产 \(m.assetsLoaded) · 动画 \(m.activeAnimations) · 音轨 \(m.activeVoices)"
+            label(statsText, x, my + 5, 142, 10.5, Paint.faint, .regular, .left, true)
+            let audioSnap = mediaAudio.snapshot()
+            let audioText: String
+            let audioColor: NSColor
+            if audioSnap.reason == "benchmark-bypass" {
+                audioText = "音效：基准跳过"
+                audioColor = Paint.faint
+            } else if audioSnap.degradedNoDevice || !audioSnap.deviceAvailable || !audioSnap.engineRunning {
+                audioText = "音效：无设备降级"
+                audioColor = Paint.gold
+            } else if audioSnap.muted {
+                audioText = "音效：已静音"
+                audioColor = Paint.faint
+            } else {
+                audioText = "音效：硬件就绪"
+                audioColor = Paint.mint
+            }
+            label(audioText, x + 142, my + 5, w - 142, 10.5, audioColor, .medium, .right)
+
+            let pulse = CGFloat(m.pulseLevel.isFinite ? min(1.0, max(0.0, m.pulseLevel)) : 0.0)
+            let alert = CGFloat(m.alertLevel.isFinite ? min(1.0, max(0.0, m.alertLevel)) : 0.0)
+            let barY = my + 25
+            let trackW: CGFloat = 85
+
+            label("脉冲", x, my + 22, 26, 10, Paint.faint)
+            let pulseTrack = NSRect(x: x + 26, y: barY, width: trackW, height: 6)
+            box(pulseTrack, Paint.bg, 3)
+            stroke(pulseTrack, Paint.dim.withAlphaComponent(0.45), 3)
+            if pulse > 0.01 {
+                let fillW = min(trackW, max(4, trackW * pulse))
+                box(NSRect(x: pulseTrack.minX, y: barY, width: fillW, height: 6), Paint.mint, 3)
+            }
+
+            let rightX = x + 121
+            label("警报", rightX, my + 22, 26, 10, Paint.faint)
+            let alertTrack = NSRect(x: rightX + 26, y: barY, width: trackW, height: 6)
+            box(alertTrack, Paint.bg, 3)
+            stroke(alertTrack, Paint.dim.withAlphaComponent(0.45), 3)
+            if alert > 0.01 {
+                let fillW = min(trackW, max(4, trackW * alert))
+                let alertColor = alert > 0.6 ? Paint.coral : Paint.gold
+                box(NSRect(x: alertTrack.minX, y: barY, width: fillW, height: 6), alertColor, 3)
+            }
+        }
+        let tipsReady = mediaShown ? (my + 42 < end - 31) : (sy + 95 < end)
+        if tipsReady {
             let tips =
                 config.battle
                 ? "右键移动   ·   按住 ⇧ 右键攻击"
@@ -252,6 +304,10 @@ extension Playground {
                 title = smoothing ? "平滑" : "原步"
                 symbol = smoothing ? "waveform.path" : "stairs"
                 active = smoothing
+            case "mute":
+                title = audioMuted ? "静音" : "音效"
+                symbol = audioMuted ? "speaker.slash" : "speaker.wave.2"
+                active = !audioMuted
             case "fit": symbol = "viewfinder"
             case "help":
                 title = "键鼠操作说明"

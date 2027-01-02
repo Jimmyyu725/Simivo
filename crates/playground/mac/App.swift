@@ -23,6 +23,7 @@ final class Playground: NSView, MTKViewDelegate {
     let options: Options
     let renderer: Renderer
     let host: Host
+    let mediaAudio: MediaAudio
     let trace: Trace?
     var config: Scenario
     var packet: Packet?
@@ -30,6 +31,7 @@ final class Playground: NSView, MTKViewDelegate {
     var prior: Packet?
     var clock = MotionClock()
     var smoothing = true
+    var audioMuted = false
     var reserved = 0, requestID = 0, displayedRequest = 0
     var arrivals: [Int: UInt64] = [:]
     var feedbackReady: [Int] = []
@@ -66,6 +68,7 @@ final class Playground: NSView, MTKViewDelegate {
         let r = try Renderer(allowReadback: options.smoke)
         renderer = r
         host = try Host(r.device)
+        mediaAudio = MediaAudio(allowHardwareOutput: !(options.automatic && !options.automatedInput))
         super.init(frame: NSRect(x: 0, y: 0, width: 1180, height: 762))
         smoothing = !options.raw
         speed = options.speed
@@ -178,6 +181,31 @@ final class Playground: NSView, MTKViewDelegate {
                     if ticks > 0 { s.prior = old.info.tick == v.previousTick ? old : nil }
                 }
                 s.packet = current
+                if let m = v.media, !m.cues.isEmpty {
+                    s.mediaAudio.play(cues: m.cues, generation: v.generation)
+                    if s.trace != nil && s.options.automatedInput {
+                        let audio = s.mediaAudio.snapshot()
+                        s.record(
+                            "media-audio",
+                            [
+                                "generation": v.generation,
+                                "tick": v.tick,
+                                "scene": v.scene,
+                                "cues": m.cues.count,
+                                "eventTriggered": m.eventTriggered,
+                                "scheduledVoice": m.scheduledVoice,
+                                "renderedPcmFrames": m.renderedPcmFrames,
+                                "suppressedTotal": m.suppressedTotal,
+                                "hostDeviceOutputVoices": m.deviceOutputVoices,
+                                "clientDeviceAvailable": audio.deviceAvailable,
+                                "clientEngineRunning": audio.engineRunning,
+                                "clientDegradedNoDevice": audio.degradedNoDevice,
+                                "clientDeviceOutputVoices": audio.deviceOutputVoices,
+                                "clientMuted": audio.muted,
+                                "clientReason": audio.reason,
+                            ])
+                    }
+                }
                 if v.hits > 0 {
                     guard v.scene == "battle", v.steps > 0,
                         v.impactRuns.reduce(0, { $0 + ($1.last ?? 0) }) == v.hits,
@@ -283,6 +311,7 @@ final class Playground: NSView, MTKViewDelegate {
         inputMs = 0
         prior = nil
         clock = MotionClock()
+        mediaAudio.resetGeneration()
         epochID += 1
         config = scene
         needsReset = true
@@ -343,6 +372,7 @@ final class Playground: NSView, MTKViewDelegate {
     func stop(_ code: Int32) {
         ending = true
         renderer.view.isPaused = true
+        mediaAudio.stop()
         host.stop()
         trace?.close()
         if options.automatic { exit(code) }
@@ -350,12 +380,47 @@ final class Playground: NSView, MTKViewDelegate {
     }
     func finishIfReady(_ force: Bool = false) {
         guard ending && (force || (presentationCount >= frameID && gpuCount >= frameID)) else { return }
+        mediaAudio.drain(timeoutMs: 100)
+        let audioSnap = mediaAudio.snapshot()
+        var mediaAudioInfo: Info = [
+            "clientDeviceAvailable": audioSnap.deviceAvailable,
+            "clientEngineRunning": audioSnap.engineRunning,
+            "clientDegradedNoDevice": audioSnap.degradedNoDevice,
+            "clientMuted": audioSnap.muted,
+            "clientCuesReceived": audioSnap.cuesReceived,
+            "clientDeviceOutputVoices": audioSnap.deviceOutputVoices,
+            "clientMutedSkips": audioSnap.mutedSkips,
+            "clientReason": audioSnap.reason,
+        ]
+        if let m = packet?.info.media {
+            let hostMedia: Info = [
+                "generation": m.generation,
+                "scene": m.scene,
+                "assetsLoaded": m.assetsLoaded,
+                "assetsUnloadedTotal": m.assetsUnloadedTotal,
+                "activeAnimations": m.activeAnimations,
+                "activeVoices": m.activeVoices,
+                "eventTriggered": m.eventTriggered,
+                "scheduledVoice": m.scheduledVoice,
+                "renderedPcmFrames": m.renderedPcmFrames,
+                "deviceOutputVoices": m.deviceOutputVoices,
+                "suppressedTotal": m.suppressedTotal,
+                "stolenTotal": m.stolenTotal,
+                "degraded": m.degraded,
+                "pulseLevel": m.pulseLevel.isFinite ? m.pulseLevel : 0.0,
+                "alertLevel": m.alertLevel.isFinite ? m.alertLevel : 0.0,
+                "animEventsThisStep": m.animEventsThisStep,
+                "digest": m.digest,
+            ]
+            mediaAudioInfo["host"] = hostMedia
+        }
         var result: Info = [
             "submissions": frameID, "presented": presentationCount - invalidPresents,
             "callbacks": presentationCount, "invalidPresent": invalidPresents, "gpuCompleted": gpuCount,
             "missingDrawables": drawableMisses, "simTick": packet?.info.tick ?? 0, "dropped": dropped,
             "dropped_total": retired.dropped + dropped, "input_pending": arrivals.keys.sorted(),
             "elapsedNS": clockNS() - startNS, "captured": Array(captured).sorted(),
+            "mediaAudio": mediaAudioInfo,
         ]
         let incomplete = force && (presentationCount < frameID || gpuCount < frameID)
         result["status"] = incomplete ? "incomplete" : (failed ? "failed" : "complete")

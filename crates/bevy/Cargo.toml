@@ -27,8 +27,10 @@ bevy_transform.workspace = true
 bevy_world_serialization.workspace = true
 ron.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 simivo-camera.workspace = true
 simivo-gpu = { path = "../gpu", optional = true }
+simivo-media = { path = "../media" }
 simivo-save = { path = "../save" }
 simivo-scene = { path = "../scene" }
 wgpu = { workspace = true, optional = true }

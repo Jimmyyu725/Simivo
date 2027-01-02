@@ -20,9 +20,14 @@ pub mod batch;
 pub mod gpu;
 #[cfg(feature = "render")]
 pub mod graph;
+pub mod media;
 mod runtime;
 pub mod scene_save;
 
+pub use media::{
+    SimivoAnimLoader, SimivoAnimated, SimivoAnimationAsset, SimivoAudioAsset, SimivoMediaError, SimivoMediaPlugin,
+    SimivoMediaResource, SimivoMediaStep, SimivoWavLoader,
+};
 pub use rayon::ThreadPool;
 pub use runtime::{
     PlanetConfig, PlanetError, PlanetFrame, PlanetRuntime, PlanetSea, PlanetStats, PlanetWorkers, TerrainTile,

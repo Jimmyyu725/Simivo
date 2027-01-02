@@ -63,6 +63,7 @@ simivo-spatial = { path = "crates/spatial" }
 simivo-navigation = { path = "crates/navigation" }
 simivo-physics = { path = "crates/physics" }
 simivo-ai = { path = "crates/ai" }
+simivo-media = { path = "crates/media" }
 simivo-scene = { path = "crates/scene" }
 simivo-save = { path = "crates/save" }
 simivo-traffic = { path = "crates/traffic" }
@@ -72,6 +73,9 @@ simivo-camera.workspace = true
 simivo-planet = { path = "crates/planet" }
 simivo-bevy = { path = "crates/bevy", optional = true }
 simivo-gpu = { path = "crates/gpu", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

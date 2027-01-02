@@ -9,6 +9,7 @@ publish.workspace = true
 description = "Live Simivo scene host for the native Metal Playground"
 
 [dependencies]
+simivo-media = { path = "../media" }
 simivo-scenes = { path = "../scenes" }
 serde.workspace = true
 serde_json = "1"
