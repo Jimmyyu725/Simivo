@@ -132,6 +132,10 @@ impl CollisionWorld {
         self.world_generation
     }
 
+    pub(crate) fn set_world_generation(&mut self, world_generation: u64) {
+        self.world_generation = world_generation;
+    }
+
     pub fn len(&self) -> usize {
         self.colliders.len()
     }

@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 use std::env;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -62,16 +62,26 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<CliArgs, St
     };
 
     while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => {
+        let (flag, inline_value) = match arg.split_once('=') {
+            Some((k, v)) if k.starts_with("--") => (k, Some(v)),
+            _ => (arg.as_str(), None),
+        };
+        match flag {
+            "-h" | "--help" if inline_value.is_none() => {
                 parsed.show_help = true;
             }
             "--seed" => {
-                let value = args.next().ok_or_else(|| "missing u64 value after --seed".to_string())?;
+                let value = match inline_value {
+                    Some(v) => v.to_string(),
+                    None => args.next().ok_or_else(|| "missing u64 value after --seed".to_string())?,
+                };
                 parsed.seed = parse_seed(&value)?;
             }
             "--scenario" => {
-                let value = args.next().ok_or_else(|| "missing scenario id after --scenario".to_string())?;
+                let value = match inline_value {
+                    Some(v) => v.to_string(),
+                    None => args.next().ok_or_else(|| "missing scenario id after --scenario".to_string())?,
+                };
                 if value == "all" {
                     parsed.scenario = ScenarioSelection::All;
                 } else {
@@ -84,21 +94,27 @@ fn parse_args_from(mut args: impl Iterator<Item = String>) -> Result<CliArgs, St
                 }
             }
             "--dump-trace" => {
-                let value = args.next().ok_or_else(|| "missing PATH after --dump-trace".to_string())?;
+                let value = match inline_value {
+                    Some(v) => v.to_string(),
+                    None => args.next().ok_or_else(|| "missing PATH after --dump-trace".to_string())?,
+                };
                 parsed.dump_trace = Some(PathBuf::from(value));
             }
             "--dump-body-trace" => {
-                let value = args.next().ok_or_else(|| "missing PATH after --dump-body-trace".to_string())?;
+                let value = match inline_value {
+                    Some(v) => v.to_string(),
+                    None => args.next().ok_or_else(|| "missing PATH after --dump-body-trace".to_string())?,
+                };
                 parsed.dump_body_trace = Some(PathBuf::from(value));
             }
-            "--json-summary" => {
+            "--json-summary" if inline_value.is_none() => {
                 parsed.json_summary = true;
             }
-            "--print-all-ticks" => {
+            "--print-all-ticks" if inline_value.is_none() => {
                 parsed.print_all_ticks = true;
             }
-            other => {
-                return Err(format!("unknown argument '{other}' (pass --help for usage)"));
+            _ => {
+                return Err(format!("unknown argument '{arg}' (pass --help for usage)"));
             }
         }
     }
@@ -200,7 +216,17 @@ fn print_report(report: &ReplayReport, print_all_ticks: bool) {
     }
 }
 
+fn ensure_parent_dir(path: &Path) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(())
+}
+
 fn write_trace_csv(path: &Path, reports: &[ReplayReport]) -> io::Result<()> {
+    ensure_parent_dir(path)?;
     let file = File::create(path)?;
     let mut writer = BufWriter::new(file);
     writeln!(writer, "scenario,tick,digest_hex")?;
@@ -213,6 +239,7 @@ fn write_trace_csv(path: &Path, reports: &[ReplayReport]) -> io::Result<()> {
 }
 
 fn write_body_trace_csv(path: &Path, reports: &[ReplayReport]) -> io::Result<()> {
+    ensure_parent_dir(path)?;
     let file = File::create(path)?;
     let mut writer = BufWriter::new(file);
     writeln!(writer, "{BODY_TRACE_CSV_HEADER}")?;

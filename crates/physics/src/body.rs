@@ -600,8 +600,13 @@ impl RigidBody {
             ),
             BodyType::Dynamic => {
                 let mass = match desc.mass_override {
-                    Some(override_mass) => {
+                    Some(mut override_mass) => {
                         override_mass.validate_for(BodyType::Dynamic)?;
+                        if desc.lock_rotation && !override_mass.lock_rotation {
+                            override_mass.inertia = 0.0;
+                            override_mass.inv_inertia = 0.0;
+                            override_mass.lock_rotation = true;
+                        }
                         override_mass.canonical_zero()
                     }
                     None => MassProperties::from_shape(desc.shape, desc.material.density, desc.lock_rotation)?,

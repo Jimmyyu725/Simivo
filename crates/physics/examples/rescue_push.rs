@@ -612,27 +612,21 @@ fn verify_containment_and_finiteness(world: &PhysicsWorld, ids: &ScenarioIds, ti
         let pos = body.pose.translation;
         assert!(
             (0.0..=20.5).contains(&pos.x) && (-3.0..=9.5).contains(&pos.y),
-            "tick {tick}: body {:?} (tag={}) tunneled outside outer corridor/alcove bounds: {:?}",
-            id,
+            "tick {tick}: body {id:?} (tag={}) tunneled outside outer corridor/alcove bounds: {pos:?}",
             body.user_data,
-            pos
         );
         if pos.y > 3.15 {
             assert!(
                 (5.9..=17.1).contains(&pos.x),
-                "tick {tick}: body {:?} (tag={}) tunneled through alcove side walls: {:?}",
-                id,
+                "tick {tick}: body {id:?} (tag={}) tunneled through alcove side walls: {pos:?}",
                 body.user_data,
-                pos
             );
         }
         if tick < GATE_OPEN_TICK {
             assert!(
                 pos.y <= 3.15,
-                "tick {tick}: body {:?} (tag={}) tunneled across closed kinematic gate: {:?}",
-                id,
+                "tick {tick}: body {id:?} (tag={}) tunneled across closed kinematic gate: {pos:?}",
                 body.user_data,
-                pos
             );
         }
     }

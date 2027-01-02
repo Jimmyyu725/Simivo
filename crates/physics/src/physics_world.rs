@@ -8,8 +8,8 @@ use crate::solver::SolverContact;
 use crate::{
     Aabb, BodyHandle, BodyId, BodyType, ColliderKind, CollisionFilter, CollisionWorld, ContactHit, DEFAULT_CELL_SIZE,
     InitialOverlapPolicy, OverlapHit, PHYSICS_SNAPSHOT_VERSION, PhysicsError, PhysicsSnapshot, Pose2, QueryFilter, Ray,
-    RayHit, RigidBody, RigidBodyDesc, Shape, SlideConfig, SlideResult, SnapshotErrorKind, SolverConfig, StepReport,
-    SweepHit, Vec2,
+    RayHit, RigidBody, RigidBodyDesc, Rot2, Shape, SlideConfig, SlideResult, SnapshotErrorKind, SolverConfig,
+    StepReport, SweepHit, Vec2,
 };
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -18,8 +18,10 @@ use std::fmt::Write as _;
 /// Default fixed simulation step (20 ms = 50 Hz, aligned with Simivo fixed-step scenes).
 pub const DEFAULT_FIXED_DT: f64 = 0.02;
 
-/// Maximum `CollisionWorld` generation alignment loop count on snapshot restore.
-const MAX_COLLISION_GEN_SYNC: u64 = 4096;
+#[inline]
+fn canonical_trace_f64(value: f64) -> f64 {
+    if value.abs() < 0.5e-9 { 0.0 } else { canonical_f64(value) }
+}
 
 #[inline]
 fn poses_bit_equal(a: Pose2, b: Pose2) -> bool {
@@ -265,7 +267,12 @@ impl PhysicsWorld {
 
     pub fn set_pose(&mut self, id: BodyId, pose: Pose2) -> Result<(), PhysicsError> {
         pose.validate()?;
-        let pose = Pose2::new(pose.translation.canonical_zero(), pose.rotation);
+        let rotation = if pose.rotation.cos() == 0.0 || pose.rotation.sin() == 0.0 {
+            Rot2::from_cos_sin(canonical_f64(pose.rotation.cos()), canonical_f64(pose.rotation.sin()))?
+        } else {
+            pose.rotation
+        };
+        let pose = Pose2::new(pose.translation.canonical_zero(), rotation);
         let old_aabb = self.bodies.get(&id).ok_or(PhysicsError::UnknownBody { id })?.to_collider().aabb();
         self.wake_sleepers_around(id, old_aabb);
         self.collision.set_pose(id.to_collider_id(), pose)?;
@@ -385,7 +392,9 @@ impl PhysicsWorld {
                 body.wake();
             }
         }
-        self.wake_sleepers_around(id, body_aabb);
+        if body_type != BodyType::Static && (linear_velocity != Vec2::ZERO || angular_velocity != 0.0) {
+            self.wake_sleepers_around(id, body_aabb);
+        }
         Ok(())
     }
 
@@ -416,7 +425,9 @@ impl PhysicsWorld {
                 body.wake();
             }
         }
-        self.wake_sleepers_around(id, body_aabb);
+        if body_type != BodyType::Static && (linear_velocity != Vec2::ZERO || angular_velocity != 0.0) {
+            self.wake_sleepers_around(id, body_aabb);
+        }
         Ok(())
     }
 
@@ -502,18 +513,17 @@ impl PhysicsWorld {
         for body in self.bodies.values() {
             let _ = writeln!(
                 out,
-                "{},{},{:.9},{:.9},{:.9},{:.9},{:.9},{:.9},{},{},{:016x}",
+                "{},{},{:.9},{:.9},{:.9},{:.9},{:.9},{:.9},{},{},{world_digest:016x}",
                 self.tick,
                 body.id.0,
-                canonical_f64(body.pose.translation.x),
-                canonical_f64(body.pose.translation.y),
-                canonical_f64(body.pose.rotation.angle_radians()),
-                canonical_f64(body.linear_velocity.x),
-                canonical_f64(body.linear_velocity.y),
-                canonical_f64(body.angular_velocity),
+                canonical_trace_f64(body.pose.translation.x),
+                canonical_trace_f64(body.pose.translation.y),
+                canonical_trace_f64(body.pose.rotation.angle_radians()),
+                canonical_trace_f64(body.linear_velocity.x),
+                canonical_trace_f64(body.linear_velocity.y),
+                canonical_trace_f64(body.angular_velocity),
                 u8::from(body.sleeping),
                 self.active_contact_count(body.id),
-                world_digest,
             );
         }
         out
@@ -641,7 +651,12 @@ impl PhysicsWorld {
                 continue;
             };
             match (body_a.kind, body_b.kind) {
-                (ColliderKind::Sensor, _) => {
+                (ColliderKind::Sensor, ColliderKind::Sensor) => {
+                    current_sensors.insert((a, b));
+                    current_sensors.insert((b, a));
+                    continue;
+                }
+                (ColliderKind::Sensor, ColliderKind::Solid) => {
                     current_sensors.insert((a, b));
                     continue;
                 }
@@ -789,11 +804,7 @@ impl PhysicsWorld {
     pub fn from_snapshot(snapshot: PhysicsSnapshot) -> Result<Self, PhysicsError> {
         snapshot.validate()?;
         let mut collision = CollisionWorld::new(snapshot.cell_size)?;
-        if snapshot.world_generation > 1 && snapshot.world_generation <= MAX_COLLISION_GEN_SYNC {
-            for _ in 1..snapshot.world_generation {
-                let _ = collision.reset()?;
-            }
-        }
+        collision.set_world_generation(snapshot.world_generation);
         let mut bodies = BTreeMap::new();
         for body in snapshot.bodies {
             collision.insert(body.to_collider())?;
