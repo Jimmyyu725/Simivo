@@ -1278,11 +1278,11 @@ fn multi_box_vertical_stack_stability_250_steps() {
         }
     }
 
-    let mut prev_y = 0.0_f64;
+    let mut prev_y = -0.5_f64;
     for (idx, h) in crates.iter().enumerate() {
         let b = world.body(h.id).unwrap();
         let expected_y = 0.5 + idx as f64;
-        assert!(b.pose.translation.y > prev_y + 0.8, "crate {idx} collapsed into crate below");
+        assert!(b.pose.translation.y > prev_y + 0.8, "crate {idx} collapsed into support below");
         assert_approx(b.pose.translation.y, expected_y, 0.15, &format!("crate {idx} final height"));
         assert!(b.pose.translation.x.abs() < 0.25, "crate {idx} drifted laterally: x={}", b.pose.translation.x);
         assert!(
@@ -1705,7 +1705,16 @@ fn collision_and_sensor_event_lifecycle_and_canonical_ordering() {
             "CollisionEvents must be strictly sorted ascending by (a, b)"
         );
     }
-    assert_eq!(rep.sensor_events.len(), 8, "2 sensors x 4 solids = 8 simultaneous sensor events");
+    assert_eq!(
+        rep.sensor_events.len(),
+        10,
+        "2 overlapping sensors x 4 solids + 2 symmetric sensor-vs-sensor events = 10 simultaneous sensor events"
+    );
+    assert!(
+        rep.sensor_events.iter().any(|ev| ev.sensor == BodyId::new(60) && ev.other == BodyId::new(90))
+            && rep.sensor_events.iter().any(|ev| ev.sensor == BodyId::new(90) && ev.other == BodyId::new(60)),
+        "overlapping sensors 60 and 90 must emit symmetric SensorEvents"
+    );
     for pair in rep.sensor_events.windows(2) {
         assert!(
             (pair[0].sensor, pair[0].other) < (pair[1].sensor, pair[1].other),
