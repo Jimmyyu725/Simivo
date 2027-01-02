@@ -1474,11 +1474,12 @@ fn flow_field_matches_find_path_cell_for_cell_single_and_multi_goal() {
 
 #[test]
 fn assign_group_slots_unique_reachable_component_aware_and_order_invariant() {
-    // Two components separated by a full wall at x = 6, plus a sealed 1-cell prison at (0,0).
+    // Two components separated by a full wall at x = 6, plus a sealed 1-cell prison at (0,0)
+    // and a completely boxed-in blocked corner at (11,0).
     let grid = grid_from_ascii(
         &[
-            ".#....#.....", // y = 0: (0,0) is a 1-cell isolated pocket!
-            "##....#.....", // y = 1
+            ".#....#...##", // y = 0: (0,0) sealed pocket; (1,0) escapable blocked; (11,0) boxed-in blocked
+            "##....#...##", // y = 1: (10,0) and (11,1) wall off (11,0) completely
             "......#.....", // y = 2: left component x=0..5, right component x=7..11
             "......#.....", // y = 3
             "......#.....", // y = 4
@@ -1502,7 +1503,8 @@ fn assign_group_slots_unique_reachable_component_aware_and_order_invariant() {
         GroupAgentOrigin { id: 201, origin: Cell::new(9, 2) }, // Right island (separated from center (4,3))
         GroupAgentOrigin { id: 301, origin: Cell::new(0, 0) }, // Sealed 1-cell pocket (agent 1)
         GroupAgentOrigin { id: 302, origin: Cell::new(0, 0) }, // Sealed 1-cell pocket (agent 2: capacity overflow)
-        GroupAgentOrigin { id: 303, origin: Cell::new(1, 0) }, // Blocked origin cell
+        GroupAgentOrigin { id: 303, origin: Cell::new(1, 0) }, // Blocked origin adjacent to passable cells (AllowBlockedStart escape)
+        GroupAgentOrigin { id: 304, origin: Cell::new(11, 0) }, // Completely boxed-in blocked origin (no passable neighbor)
     ];
 
     let baseline = assign_group_slots(
@@ -1517,7 +1519,7 @@ fn assign_group_slots_unique_reachable_component_aware_and_order_invariant() {
     let base_map = slot_map(&baseline);
     assert_eq!(base_map.len(), origins.len());
 
-    // Verify component-aware uniqueness, passability, reachability, and boxed-in fallback.
+    // Verify component-aware uniqueness, passability, reachability, AllowBlockedStart escape, and boxed-in fallback.
     let mut scratch = PathScratch::new();
     let mut used_reachable_slots = BTreeSet::new();
     for o in &origins {
@@ -1547,12 +1549,30 @@ fn assign_group_slots_unique_reachable_component_aware_and_order_invariant() {
                 assert_eq!(slot, o.origin, "unreachable right-island agent must fall back to its origin");
             }
         } else if o.id == 303 {
-            // Blocked origin cell cannot occupy any reachable slot.
-            assert!(!reachable, "agent on blocked cell must report reachable = false");
-            assert_eq!(slot, o.origin, "agent on blocked cell must fall back to its origin");
+            // Blocked origin adjacent to open cells follows AllowBlockedStart escape semantics.
+            assert!(reachable, "blocked origin adjacent to open cells must escape via AllowBlockedStart");
+            assert!(slot.x <= 5, "escaped agent 303 slot {slot:?} must not cross wall at x=6");
+            assert!(grid.can_stand(slot, AgentFootprint::UNIT), "escaped slot {slot:?} must be passable");
+            assert!(used_reachable_slots.insert(slot), "duplicate slot {slot:?} assigned to escaped agent 303");
+            let req = PathRequest::single(o.origin, GoalRegion::cell(slot))
+                .with_topology(Topology::FourWay)
+                .with_start_policy(StartPolicy::AllowBlockedStart);
+            let outcome = find_path(&grid, &req, &mut scratch).expect("verify AllowBlockedStart escape");
+            assert!(
+                matches!(outcome, PathOutcome::Found(_)),
+                "escaped slot {slot:?} must be reachable from blocked origin {:?} via AllowBlockedStart",
+                o.origin
+            );
+        } else if o.id == 304 {
+            // Completely boxed-in blocked origin (all 4-way neighbors blocked) must fail back to origin.
+            assert!(!reachable, "completely boxed-in blocked origin must report reachable = false");
+            assert_eq!(slot, o.origin, "completely boxed-in blocked origin must fall back to its origin");
         } else {
             // Agents 301 & 302 share a sealed 1-cell pocket at (0,0): neither may teleport outside (0,0).
             assert_eq!(slot, Cell::new(0, 0), "boxed-in agent {} cannot leave sealed pocket (0,0)", o.id);
+            if reachable {
+                assert!(used_reachable_slots.insert(slot), "duplicate slot {slot:?} in sealed pocket");
+            }
         }
     }
     // Two agents in a 1-cell sealed pocket cannot both claim distinct reachable slots.
@@ -1564,8 +1584,10 @@ fn assign_group_slots_unique_reachable_component_aware_and_order_invariant() {
     reversed.reverse();
     let mut rotated = origins;
     rotated.rotate_left(4);
-    let interleaved =
-        [origins[8], origins[2], origins[6], origins[0], origins[7], origins[4], origins[1], origins[5], origins[3]];
+    let interleaved = [
+        origins[9], origins[8], origins[2], origins[6], origins[0], origins[7], origins[4], origins[1], origins[5],
+        origins[3],
+    ];
     for perm in [&reversed[..], &rotated[..], &interleaved[..]] {
         let got = assign_group_slots(
             &grid,
