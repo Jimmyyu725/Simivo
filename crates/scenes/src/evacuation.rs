@@ -681,7 +681,7 @@ impl BtHandler<RescuerCond, RescuerAction, RescuerBtCtx<'_>> for RescuerBtHandle
         &mut self,
         action: &RescuerAction,
         ctx: &mut RescuerBtCtx<'_>,
-        _reason: AbortReason,
+        reason: AbortReason,
         _tick: SimTick,
     ) {
         match action {
@@ -695,8 +695,10 @@ impl BtHandler<RescuerCond, RescuerAction, RescuerBtCtx<'_>> for RescuerBtHandle
             }
             RescuerAction::FollowPlayerOrder | RescuerAction::PatrolCorridors => {}
         }
-        ctx.rescuer.path = None;
-        ctx.rescuer.path_cursor = 0;
+        if reason != AbortReason::Preempted {
+            ctx.rescuer.path = None;
+            ctx.rescuer.path_cursor = 0;
+        }
     }
 }
 
@@ -775,10 +777,7 @@ impl EvacuationWorld {
             }
         }
 
-        let mut nav = NavGrid::from_base_costs(size, base_costs, 1).map_err(|e| e.to_string())?;
-        if generation > 1 {
-            nav.reset_for_generation(generation);
-        }
+        let mut nav = NavGrid::from_base_costs(size, base_costs, generation).map_err(|e| e.to_string())?;
 
         let exit_goals: Vec<GoalRegion> = exit_footprints.iter().copied().map(GoalRegion::zone).collect();
         let exit_flow_spec = FlowSpec::multi(exit_goals)
