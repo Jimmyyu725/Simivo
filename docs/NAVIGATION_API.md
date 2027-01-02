@@ -43,7 +43,7 @@
 
 - 单点/多目标寻路：`find_path(&NavGrid, &PathRequest, &mut PathScratch)`，复用 `PathScratch` 避免逐次分配；配合 `validate_path` 与 `replan_if_needed` 处理动态重规划。
 - 批量流场：`FlowField::build(&NavGrid, &FlowSpec)` 复用 `simivo_spatial::RoadNetwork` / `RouteTree`，支持单目标与多出口，提供 `sample`、`sample_batch`（复用缓冲）与 `trace_path`，以及带代际/版本自动失效的 `FlowFieldCache`。
-- 群体目标槽位：`assign_group_slots(&NavGrid, center, origins, topology, agent_footprint, tie_break)` 按连通分量分配互不重叠且可达的目标格，对输入顺序完全不变。
+- 群体目标槽位：`assign_group_slots(&NavGrid, center, origins, topology, agent_footprint, tie_break)` 按连通分量分配互不重叠且可达的目标格，对输入顺序完全不变。起格被阻挡时遵循 `AllowBlockedStart` 语义经合法不切角邻格脱离至相邻分量；完全被围死或分量无剩余空槽时回退至原格并返回 `reachable = false`。
 
 ## 6. 局部群体避障与窄口/占格收敛
 

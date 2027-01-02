@@ -89,9 +89,8 @@ impl GridSize {
         if width == 0 || height == 0 {
             return Err(NavError::InvalidGridSize { width, height });
         }
-        let count = u64::from(width)
-            .checked_mul(u64::from(height))
-            .ok_or(NavError::InvalidGridSize { width, height })?;
+        let count =
+            u64::from(width).checked_mul(u64::from(height)).ok_or(NavError::InvalidGridSize { width, height })?;
         if count > u64::from(MAX_NAV_CELLS) {
             return Err(NavError::InvalidGridSize { width, height });
         }
@@ -234,10 +233,8 @@ impl TieBreak {
     pub const fn directions(self, topology: Topology) -> &'static [(i32, i32)] {
         const FOUR_ROW_MAJOR: [(i32, i32); 4] = [(0, -1), (-1, 0), (1, 0), (0, 1)];
         const FOUR_CLOCKWISE: [(i32, i32); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
-        const EIGHT_ROW_MAJOR: [(i32, i32); 8] =
-            [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
-        const EIGHT_CLOCKWISE: [(i32, i32); 8] =
-            [(0, -1), (1, 0), (0, 1), (-1, 0), (1, -1), (1, 1), (-1, 1), (-1, -1)];
+        const EIGHT_ROW_MAJOR: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
+        const EIGHT_CLOCKWISE: [(i32, i32); 8] = [(0, -1), (1, 0), (0, 1), (-1, 0), (1, -1), (1, 1), (-1, 1), (-1, -1)];
         match (self, topology) {
             (Self::RowMajor, Topology::FourWay) => &FOUR_ROW_MAJOR,
             (Self::CardinalClockwise, Topology::FourWay) => &FOUR_CLOCKWISE,
@@ -248,10 +245,7 @@ impl TieBreak {
 
     /// Lower rank wins ties for an outgoing step `(dx, dy)`.
     pub fn direction_rank(self, topology: Topology, dx: i32, dy: i32) -> u8 {
-        self.directions(topology)
-            .iter()
-            .position(|&dir| dir == (dx, dy))
-            .map_or(u8::MAX, |idx| idx as u8)
+        self.directions(topology).iter().position(|&dir| dir == (dx, dy)).map_or(u8::MAX, |idx| idx as u8)
     }
 }
 

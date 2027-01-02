@@ -195,13 +195,7 @@ impl CenterBfsState {
         let mut visited = vec![false; env.size.cell_count()];
         let center_idx = env.size.index_of(env.center).expect("validated center is in bounds");
         visited[center_idx] = true;
-        Self {
-            visited,
-            frontier: vec![env.center],
-            ordered: Vec::new(),
-            disjoint_cursor: 0,
-            anchor_cursor: 0,
-        }
+        Self { visited, frontier: vec![env.center], ordered: Vec::new(), disjoint_cursor: 0, anchor_cursor: 0 }
     }
 
     fn expand_one_layer(&mut self, env: &FormationEnv<'_>, nbuf: &mut Vec<(Cell, u64)>) {
@@ -259,8 +253,12 @@ impl CenterBfsState {
 }
 
 /// Deterministically assign distinct, reachable, passable destination slots near
-/// `center` for a group of agents. Invariant to the input order of `origins`;
-/// boxed-in agents fall back to their original cell with `reachable = false`.
+/// `center` for a group of agents. Invariant to the input order of `origins`.
+///
+/// Agents whose `origin` is blocked follow [`crate::StartPolicy::AllowBlockedStart`]
+/// escape semantics (stepping into adjacent passable components via legal non-corner-cutting
+/// moves); completely boxed-in agents or overflow beyond component capacity fall back to
+/// their original cell with `reachable = false`.
 pub fn assign_group_slots(
     grid: &NavGrid,
     center: Cell,
@@ -270,10 +268,7 @@ pub fn assign_group_slots(
     tie_break: TieBreak,
 ) -> Result<Vec<GroupSlotAssignment>, NavError> {
     if agent_footprint.width == 0 || agent_footprint.height == 0 {
-        return Err(NavError::InvalidAgentFootprint {
-            width: agent_footprint.width,
-            height: agent_footprint.height,
-        });
+        return Err(NavError::InvalidAgentFootprint { width: agent_footprint.width, height: agent_footprint.height });
     }
     let size = grid.size();
     if !size.contains(center) {
@@ -475,9 +470,8 @@ fn assign_members_to_slots(center: Cell, members: &[Member], slots: &[Cell], out
 
 fn assign_exact_hungarian(members: &[Member], slots: &[Cell], out: &mut [GroupSlotAssignment]) {
     if members.len() == slots.len() {
-        let assignment = solve_hungarian(members.len(), slots.len(), |r, c| {
-            i128::from(members[r].origin.dist_sq(slots[c]))
-        });
+        let assignment =
+            solve_hungarian(members.len(), slots.len(), |r, c| i128::from(members[r].origin.dist_sq(slots[c])));
         for (member_idx, &slot_idx) in assignment.iter().enumerate() {
             let member = members[member_idx];
             out[member.orig_idx].slot = slots[slot_idx];
@@ -486,9 +480,8 @@ fn assign_exact_hungarian(members: &[Member], slots: &[Cell], out: &mut [GroupSl
     } else {
         // Fewer available slots than members in this component: match every slot
         // to a distinct member minimizing total squared distance.
-        let assignment = solve_hungarian(slots.len(), members.len(), |r, c| {
-            i128::from(members[c].origin.dist_sq(slots[r]))
-        });
+        let assignment =
+            solve_hungarian(slots.len(), members.len(), |r, c| i128::from(members[c].origin.dist_sq(slots[r])));
         for (slot_idx, &member_idx) in assignment.iter().enumerate() {
             let member = members[member_idx];
             out[member.orig_idx].slot = slots[slot_idx];
@@ -620,10 +613,10 @@ fn assign_greedy_two_opt(center: Cell, members: &[Member], slots: &[Cell], out: 
             for b in (a + 1)..slot_count {
                 let ma = slot_owner[a];
                 let mb = slot_owner[b];
-                let cur = u128::from(members[ma].origin.dist_sq(slots[a]))
-                    + u128::from(members[mb].origin.dist_sq(slots[b]));
-                let swapped = u128::from(members[ma].origin.dist_sq(slots[b]))
-                    + u128::from(members[mb].origin.dist_sq(slots[a]));
+                let cur =
+                    u128::from(members[ma].origin.dist_sq(slots[a])) + u128::from(members[mb].origin.dist_sq(slots[b]));
+                let swapped =
+                    u128::from(members[ma].origin.dist_sq(slots[b])) + u128::from(members[mb].origin.dist_sq(slots[a]));
                 if swapped < cur {
                     slot_owner.swap(a, b);
                     improved = true;
@@ -844,15 +837,9 @@ mod tests {
             GroupAgentOrigin { id: 5, origin: Cell::new(4, 4) },
         ];
 
-        let result = assign_group_slots(
-            &grid,
-            center,
-            &origins,
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let result =
+            assign_group_slots(&grid, center, &origins, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+                .unwrap();
 
         assert_eq!(result.len(), 5);
         assert_distinct_slots(&result);
@@ -870,15 +857,9 @@ mod tests {
         let origins: Vec<GroupAgentOrigin> =
             (0..8).map(|i| GroupAgentOrigin { id: (i + 1) as u64, origin: Cell::new(i, 0) }).collect();
 
-        let result = assign_group_slots(
-            &grid,
-            center,
-            &origins,
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let result =
+            assign_group_slots(&grid, center, &origins, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+                .unwrap();
 
         assert_eq!(result.len(), 8);
         assert_distinct_slots(&result);
@@ -904,15 +885,9 @@ mod tests {
             GroupAgentOrigin { id: 6, origin: Cell::new(10, 5) },
         ];
 
-        let result = assign_group_slots(
-            &grid,
-            center,
-            &origins,
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let result =
+            assign_group_slots(&grid, center, &origins, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+                .unwrap();
 
         assert_distinct_slots(&result);
         assert_eq!(result[0], GroupSlotAssignment { id: 1, slot: Cell::new(4, 2), reachable: true });
@@ -927,13 +902,7 @@ mod tests {
 
     #[test]
     fn boxed_in_returns_unreachable_and_blocked_edge_recovers() {
-        let walls = [
-            Cell::new(1, 0),
-            Cell::new(0, 1),
-            Cell::new(1, 1),
-            Cell::new(2, 1),
-            Cell::new(1, 2),
-        ];
+        let walls = [Cell::new(1, 0), Cell::new(0, 1), Cell::new(1, 1), Cell::new(2, 1), Cell::new(1, 2)];
         let grid = grid_with_blocked(7, 7, &walls);
         let center = Cell::new(5, 3);
         let origins = [
@@ -942,15 +911,9 @@ mod tests {
             GroupAgentOrigin { id: 30, origin: Cell::new(2, 1) },
         ];
 
-        let result = assign_group_slots(
-            &grid,
-            center,
-            &origins,
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let result =
+            assign_group_slots(&grid, center, &origins, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+                .unwrap();
 
         assert_eq!(result[0], GroupSlotAssignment { id: 10, slot: Cell::new(1, 1), reachable: false });
         assert_eq!(result[1], GroupSlotAssignment { id: 20, slot: Cell::new(5, 3), reachable: true });
@@ -970,15 +933,9 @@ mod tests {
             GroupAgentOrigin { id: 3, origin: Cell::new(8, 2) },
         ];
 
-        let result = assign_group_slots(
-            &grid,
-            center,
-            &origins,
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let result =
+            assign_group_slots(&grid, center, &origins, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+                .unwrap();
 
         assert_eq!(result[0], GroupSlotAssignment { id: 1, slot: Cell::new(3, 2), reachable: true });
         assert_eq!(result[1], GroupSlotAssignment { id: 2, slot: Cell::new(3, 1), reachable: true });
@@ -1021,27 +978,15 @@ mod tests {
 
         let mut reversed = base_origins.to_vec();
         reversed.reverse();
-        let res_rev = assign_group_slots(
-            &grid,
-            center,
-            &reversed,
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let res_rev =
+            assign_group_slots(&grid, center, &reversed, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+                .unwrap();
 
         let stride: Vec<GroupAgentOrigin> =
             (0..base_origins.len()).map(|i| base_origins[(i * 5 + 3) % base_origins.len()]).collect();
-        let res_stride = assign_group_slots(
-            &grid,
-            center,
-            &stride,
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let res_stride =
+            assign_group_slots(&grid, center, &stride, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+                .unwrap();
 
         assert_eq!(sorted_by_id(res_base.clone()), sorted_by_id(res_rev));
         assert_eq!(sorted_by_id(res_base), sorted_by_id(res_stride));
@@ -1051,10 +996,8 @@ mod tests {
         let large_center = Cell::new(10, 10);
         let mut large_origins = Vec::with_capacity(140);
         for i in 0..140_u32 {
-            large_origins.push(GroupAgentOrigin {
-                id: u64::from(i) + 1,
-                origin: Cell::new((i % 20) as i32, (i / 20) as i32),
-            });
+            large_origins
+                .push(GroupAgentOrigin { id: u64::from(i) + 1, origin: Cell::new((i % 20) as i32, (i / 20) as i32) });
         }
         let large_res = assign_group_slots(
             &large_grid,
@@ -1095,15 +1038,9 @@ mod tests {
             GroupAgentOrigin { id: 3, origin: Cell::new(0, 8) },
             GroupAgentOrigin { id: 4, origin: Cell::new(8, 8) },
         ];
-        let open_res = assign_group_slots(
-            &open_grid,
-            Cell::new(4, 4),
-            &origins,
-            Topology::FourWay,
-            fp,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let open_res =
+            assign_group_slots(&open_grid, Cell::new(4, 4), &origins, Topology::FourWay, fp, TieBreak::RowMajor)
+                .unwrap();
 
         assert_distinct_slots(&open_res);
         for (i, a) in open_res.iter().enumerate() {
@@ -1124,15 +1061,9 @@ mod tests {
             GroupAgentOrigin { id: 4, origin: Cell::new(1, 1) },
             GroupAgentOrigin { id: 5, origin: Cell::new(0, 0) },
         ];
-        let tight_res = assign_group_slots(
-            &tight_grid,
-            Cell::new(0, 0),
-            &tight_origins,
-            Topology::FourWay,
-            fp,
-            TieBreak::RowMajor,
-        )
-        .unwrap();
+        let tight_res =
+            assign_group_slots(&tight_grid, Cell::new(0, 0), &tight_origins, Topology::FourWay, fp, TieBreak::RowMajor)
+                .unwrap();
 
         assert_distinct_slots(&tight_res);
         assert_eq!(tight_res.iter().filter(|item| item.reachable).count(), 4);
@@ -1167,10 +1098,8 @@ mod tests {
 
         // Diagonal barrier `(1, 0)` + `(0, 1)` isolates `(0, 0)` under EightWayNoCornerCut.
         let barrier_grid = grid_with_blocked(5, 5, &[Cell::new(1, 0), Cell::new(0, 1)]);
-        let barrier_origins = [
-            GroupAgentOrigin { id: 1, origin: Cell::new(0, 0) },
-            GroupAgentOrigin { id: 2, origin: Cell::new(4, 4) },
-        ];
+        let barrier_origins =
+            [GroupAgentOrigin { id: 1, origin: Cell::new(0, 0) }, GroupAgentOrigin { id: 2, origin: Cell::new(4, 4) }];
         let barrier_res = assign_group_slots(
             &barrier_grid,
             Cell::new(3, 3),

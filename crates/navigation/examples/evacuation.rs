@@ -223,10 +223,7 @@ fn run_evacuation() -> Result<EvacuationSummary, NavError> {
     let mut evacuated_via_exit_b = 0_usize;
 
     let bounds_min = Point::new(0, 0);
-    let bounds_max = Point::new(
-        (GRID_WIDTH * CELL_SCALE - 1) as i32,
-        (GRID_HEIGHT * CELL_SCALE - 1) as i32,
-    );
+    let bounds_max = Point::new((GRID_WIDTH * CELL_SCALE - 1) as i32, (GRID_HEIGHT * CELL_SCALE - 1) as i32);
 
     let mut cell_buf = Vec::with_capacity(total_civilians);
     let mut sample_buf = Vec::with_capacity(total_civilians);

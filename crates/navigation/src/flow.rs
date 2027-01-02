@@ -346,10 +346,8 @@ impl FlowFieldCache {
     /// Retrieve a fresh cached field for `(grid.epoch(), spec)` or build and cache one.
     pub fn get_or_build(&mut self, grid: &NavGrid, spec: &FlowSpec) -> Result<&FlowField, NavError> {
         let epoch = grid.epoch();
-        let idx = if let Some(hit_idx) = self
-            .entries
-            .iter()
-            .position(|(cached_spec, _, field)| cached_spec == spec && field.epoch() == epoch)
+        let idx = if let Some(hit_idx) =
+            self.entries.iter().position(|(cached_spec, _, field)| cached_spec == spec && field.epoch() == epoch)
         {
             self.use_counter = self.use_counter.saturating_add(1);
             self.entries[hit_idx].1 = self.use_counter;
@@ -359,12 +357,8 @@ impl FlowFieldCache {
             let field = FlowField::build(grid, spec)?;
 
             while self.entries.len() >= self.max_entries {
-                let Some(evict_idx) = self
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|&(i, entry)| (entry.1, i))
-                    .map(|(i, _)| i)
+                let Some(evict_idx) =
+                    self.entries.iter().enumerate().min_by_key(|&(i, entry)| (entry.1, i)).map(|(i, _)| i)
                 else {
                     break;
                 };
@@ -583,7 +577,8 @@ mod tests {
         );
 
         // 8-way weighted tie: NW cost 14*5=70 vs N cost 10*7=70 from (1, 1).
-        let wcosts = vec![cost(5), cost(7), cost(1), cost(1), cost(1), cost(1)];
+        // Cell (0, 1) has cost 3 so the 2-hop W->N detour costs 10*3 + 10*5 = 80 > 70.
+        let wcosts = vec![cost(5), cost(7), cost(1), cost(3), cost(1), cost(1)];
         let wgrid = NavGrid::from_base_costs(GridSize::new(3, 2).unwrap(), wcosts, 1).unwrap();
         let wgoals = [GoalRegion::cell(Cell::new(0, 0)), GoalRegion::cell(Cell::new(1, 0))];
         let rm_w_spec = FlowSpec::multi(wgoals.to_vec())
@@ -617,9 +612,8 @@ mod tests {
         let goals5 = [GoalRegion::cell(Cell::new(4, 0)), GoalRegion::cell(Cell::new(0, 4))];
         for topology in [Topology::FourWay, Topology::EightWayNoCornerCut] {
             let rm_spec = FlowSpec::multi(goals5.to_vec()).with_topology(topology).with_tie_break(TieBreak::RowMajor);
-            let cw_spec = FlowSpec::multi(goals5.to_vec())
-                .with_topology(topology)
-                .with_tie_break(TieBreak::CardinalClockwise);
+            let cw_spec =
+                FlowSpec::multi(goals5.to_vec()).with_topology(topology).with_tie_break(TieBreak::CardinalClockwise);
             let rm = FlowField::build(&grid5, &rm_spec).unwrap();
             let cw = FlowField::build(&grid5, &cw_spec).unwrap();
             for y in 0..5 {
@@ -689,10 +683,7 @@ mod tests {
         let open = NavGrid::open(size5);
         let field = FlowField::build(&open, &FlowSpec::single(GoalRegion::cell(Cell::new(4, 0)))).unwrap();
 
-        assert_eq!(
-            field.trace_path(Cell::new(4, 0), 0).unwrap(),
-            PathOutcome::AlreadyAtGoal { epoch: open.epoch() }
-        );
+        assert_eq!(field.trace_path(Cell::new(4, 0), 0).unwrap(), PathOutcome::AlreadyAtGoal { epoch: open.epoch() });
         assert_eq!(
             field.trace_path(Cell::new(0, 0), 4).unwrap(),
             PathOutcome::Found(NavPath {
@@ -818,8 +809,8 @@ mod tests {
         let mut grid = NavGrid::open(size);
 
         assert_eq!(FlowField::build(&grid, &FlowSpec::multi(Vec::new())).unwrap_err(), NavError::EmptyGoals);
-        let bad_agent = FlowSpec::single(GoalRegion::cell(Cell::new(0, 0)))
-            .with_agent(AgentFootprint { width: 0, height: 1 });
+        let bad_agent =
+            FlowSpec::single(GoalRegion::cell(Cell::new(0, 0))).with_agent(AgentFootprint { width: 0, height: 1 });
         assert_eq!(
             FlowField::build(&grid, &bad_agent).unwrap_err(),
             NavError::InvalidAgentFootprint { width: 0, height: 1 }

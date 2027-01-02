@@ -442,10 +442,8 @@ fn oracle_cross_validates_find_path_and_flow_field_across_all_modes() {
             random_grid.set_base_cost(cell, CellCost::passable(2).expect("2")).expect("in bounds");
         }
     }
-    let random_goals = vec![
-        GoalRegion::cell(Cell::new(1, 1)),
-        GoalRegion::zone(Footprint::square(Cell::new(9, 7), 2).expect("2x2")),
-    ];
+    let random_goals =
+        vec![GoalRegion::cell(Cell::new(1, 1)), GoalRegion::zone(Footprint::square(Cell::new(9, 7), 2).expect("2x2"))];
 
     let (rooms_grid, rooms_goals) = make_rooms_and_exits_grid();
     let (tie_grid, tie_goals) = make_tie_heavy_symmetric_grid();
@@ -836,22 +834,18 @@ fn multi_size_footprint_and_three_by_three_goal_reach_metrics() {
     assert_eq!(exact_1x1.steps.last().copied(), Some(Cell::new(6, 6)));
 
     // 2x2 agent with InsideFootprint vs Exact from (9, 7).
-    let PathOutcome::Found(inside_2x2) = find_path(
-        &open_grid,
-        &PathRequest::single(Cell::new(9, 7), inside_goal).with_agent(agent_2x2),
-        &mut scratch,
-    )
-    .expect("valid") else {
+    let PathOutcome::Found(inside_2x2) =
+        find_path(&open_grid, &PathRequest::single(Cell::new(9, 7), inside_goal).with_agent(agent_2x2), &mut scratch)
+            .expect("valid")
+    else {
         panic!("2x2 InsideFootprint should stop at anchor (8, 7)");
     };
     assert_eq!(inside_2x2.steps, [Cell::new(8, 7)]);
 
-    let PathOutcome::Found(exact_2x2) = find_path(
-        &open_grid,
-        &PathRequest::single(Cell::new(9, 7), exact_goal).with_agent(agent_2x2),
-        &mut scratch,
-    )
-    .expect("valid") else {
+    let PathOutcome::Found(exact_2x2) =
+        find_path(&open_grid, &PathRequest::single(Cell::new(9, 7), exact_goal).with_agent(agent_2x2), &mut scratch)
+            .expect("valid")
+    else {
         panic!("2x2 Exact should walk to anchor (6, 6)");
     };
     assert_eq!(exact_2x2.total_cost, 4);
@@ -1224,19 +1218,13 @@ fn error_boundaries_distinguish_nav_error_from_path_failure() {
     assert_eq!(find_path(&grid, &PathRequest::multi(Cell::new(0, 0), vec![]), &mut scratch), Err(NavError::EmptyGoals));
     assert!(matches!(FlowField::build(&grid, &FlowSpec::multi(vec![])), Err(NavError::EmptyGoals)));
     assert_eq!(
-        grid.is_reachable(
-            Cell::new(0, 0),
-            &[],
-            Topology::FourWay,
-            AgentFootprint::UNIT,
-            StartPolicy::RequirePassable
-        ),
+        grid.is_reachable(Cell::new(0, 0), &[], Topology::FourWay, AgentFootprint::UNIT, StartPolicy::RequirePassable),
         Err(NavError::EmptyGoals)
     );
 
     // NavError: zero expansion budget.
-    let zero_budget_req = PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(5, 5)))
-        .with_max_expansions(Some(0));
+    let zero_budget_req =
+        PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(5, 5))).with_max_expansions(Some(0));
     assert_eq!(find_path(&grid, &zero_budget_req, &mut scratch), Err(NavError::ZeroExpansionBudget));
 
     // NavError: invalid footprint / agent footprint.
@@ -1246,8 +1234,7 @@ fn error_boundaries_distinguish_nav_error_from_path_failure() {
     assert_eq!(AgentFootprint::square(0), Err(NavError::InvalidAgentFootprint { width: 0, height: 0 }));
 
     let bad_agent = AgentFootprint { width: 0, height: 1 };
-    let bad_agent_req =
-        PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(5, 5))).with_agent(bad_agent);
+    let bad_agent_req = PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(5, 5))).with_agent(bad_agent);
     assert_eq!(
         find_path(&grid, &bad_agent_req, &mut scratch),
         Err(NavError::InvalidAgentFootprint { width: 0, height: 1 })
@@ -1338,8 +1325,8 @@ fn error_boundaries_distinguish_nav_error_from_path_failure() {
 
     // PathFailure::BudgetExceeded.
     let big_grid = NavGrid::open(GridSize::new(20, 20).expect("20x20"));
-    let budget_req = PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(19, 19)))
-        .with_max_expansions(Some(5));
+    let budget_req =
+        PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(19, 19))).with_max_expansions(Some(5));
     let budget_out = find_path(&big_grid, &budget_req, &mut scratch).expect("valid");
     match budget_out {
         PathOutcome::Unreachable { reason: PathFailure::BudgetExceeded { expanded }, epoch } => {
@@ -1645,10 +1632,7 @@ fn local_avoidance_invariants_and_grid_sliding() {
         }
     }
     let slider = movers.iter().find(|a| a.id == slider_id).expect("slider exists");
-    assert!(
-        slider.pos.y > slider_start_y + 16,
-        "axis-separated wall slider should progress southward along the wall"
-    );
+    assert!(slider.pos.y > slider_start_y + 16, "axis-separated wall slider should progress southward along the wall");
 }
 
 // ============================================================================
@@ -2089,15 +2073,9 @@ fn group_slot_assignment_respects_components_boxed_in_and_permutations() {
         GroupAgentOrigin { id: 7, origin: Cell::new(3, 6) },
         GroupAgentOrigin { id: 8, origin: Cell::new(4, 7) },
     ];
-    let assigned = assign_group_slots(
-        &grid,
-        center,
-        &ridge_origins,
-        Topology::FourWay,
-        AgentFootprint::UNIT,
-        TieBreak::RowMajor,
-    )
-    .expect("valid ridge group assignment");
+    let assigned =
+        assign_group_slots(&grid, center, &ridge_origins, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+            .expect("valid ridge group assignment");
     let by_id = index_slots_by_id(&assigned);
     assert_eq!(by_id.len(), ridge_origins.len());
 
@@ -2109,12 +2087,9 @@ fn group_slot_assignment_respects_components_boxed_in_and_permutations() {
             assert!(item.reachable, "East agent {} must be reachable", origin.id);
             assert!(item.slot.x > 7, "East agent {} must stay on East side of ridge", origin.id);
             assert!(grid.can_stand(item.slot, AgentFootprint::UNIT));
-            let outcome = find_path(
-                &grid,
-                &PathRequest::single(origin.origin, GoalRegion::cell(item.slot)),
-                &mut scratch,
-            )
-            .expect("valid path check");
+            let outcome =
+                find_path(&grid, &PathRequest::single(origin.origin, GoalRegion::cell(item.slot)), &mut scratch)
+                    .expect("valid path check");
             assert!(
                 matches!(outcome, PathOutcome::Found(_) | PathOutcome::AlreadyAtGoal { .. }),
                 "assigned East slot {:?} must be reachable from {:?}",
@@ -2125,12 +2100,9 @@ fn group_slot_assignment_respects_components_boxed_in_and_permutations() {
             assert!(item.slot.x < 7, "West agent {} must NEVER be assigned across the ridge", origin.id);
             if item.reachable {
                 assert!(grid.can_stand(item.slot, AgentFootprint::UNIT));
-                let outcome = find_path(
-                    &grid,
-                    &PathRequest::single(origin.origin, GoalRegion::cell(item.slot)),
-                    &mut scratch,
-                )
-                .expect("valid path check");
+                let outcome =
+                    find_path(&grid, &PathRequest::single(origin.origin, GoalRegion::cell(item.slot)), &mut scratch)
+                        .expect("valid path check");
                 assert!(matches!(outcome, PathOutcome::Found(_) | PathOutcome::AlreadyAtGoal { .. }));
             } else {
                 assert_eq!(item.slot, origin.origin, "unreachable agent must fall back to its origin");
@@ -2139,19 +2111,11 @@ fn group_slot_assignment_respects_components_boxed_in_and_permutations() {
     }
 
     // 8b. Completely walled-in / boxed-in agents return reachable == false and fall back to origin.
-    let boxed_origins = [
-        GroupAgentOrigin { id: 100, origin: Cell::new(1, 1) },
-        GroupAgentOrigin { id: 101, origin: Cell::new(10, 4) },
-    ];
-    let boxed_res = assign_group_slots(
-        &grid,
-        center,
-        &boxed_origins,
-        Topology::FourWay,
-        AgentFootprint::UNIT,
-        TieBreak::RowMajor,
-    )
-    .expect("boxed assignment");
+    let boxed_origins =
+        [GroupAgentOrigin { id: 100, origin: Cell::new(1, 1) }, GroupAgentOrigin { id: 101, origin: Cell::new(10, 4) }];
+    let boxed_res =
+        assign_group_slots(&grid, center, &boxed_origins, Topology::FourWay, AgentFootprint::UNIT, TieBreak::RowMajor)
+            .expect("boxed assignment");
     let boxed_map = index_slots_by_id(&boxed_res);
     assert_eq!(boxed_map[&100], GroupSlotAssignment { id: 100, slot: Cell::new(1, 1), reachable: false });
     assert!(boxed_map[&101].reachable);
@@ -2172,10 +2136,7 @@ fn group_slot_assignment_respects_components_boxed_in_and_permutations() {
     let crowded_pocket = assign_group_slots(
         &grid,
         center,
-        &[
-            GroupAgentOrigin { id: 301, origin: Cell::new(4, 1) },
-            GroupAgentOrigin { id: 302, origin: Cell::new(4, 1) },
-        ],
+        &[GroupAgentOrigin { id: 301, origin: Cell::new(4, 1) }, GroupAgentOrigin { id: 302, origin: Cell::new(4, 1) }],
         Topology::FourWay,
         AgentFootprint::UNIT,
         TieBreak::RowMajor,

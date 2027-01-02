@@ -47,11 +47,7 @@ impl NavGrid {
     }
 
     /// Construct a grid from row-major static base costs and an explicit world generation.
-    pub fn from_base_costs(
-        size: GridSize,
-        base_costs: Vec<CellCost>,
-        world_generation: u64,
-    ) -> Result<Self, NavError> {
+    pub fn from_base_costs(size: GridSize, base_costs: Vec<CellCost>, world_generation: u64) -> Result<Self, NavError> {
         let count = size.cell_count();
         if base_costs.len() != count {
             return Err(NavError::CostSliceLengthMismatch { expected: count, actual: base_costs.len() });

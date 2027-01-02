@@ -528,10 +528,8 @@ impl<'a> CrowdState<'a> {
                 continue;
             }
             let agent = self.agents[a_idx];
-            let occupied_goal = agent
-                .goal
-                .filter(|&goal| goal != agent.pos)
-                .filter(|&goal| self.has_settled_occupant(goal, agent.id));
+            let occupied_goal =
+                agent.goal.filter(|&goal| goal != agent.pos).filter(|&goal| self.has_settled_occupant(goal, agent.id));
 
             if let Some(goal) = occupied_goal {
                 if agent.wait_ticks >= self.config.max_wait_ticks {

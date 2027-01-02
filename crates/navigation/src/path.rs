@@ -426,16 +426,8 @@ pub fn replan_if_needed(
     policy: InvalidationPolicy,
     scratch: &mut PathScratch,
 ) -> Result<(PlanStatus, Option<PathOutcome>), NavError> {
-    let status = validate_path(
-        grid,
-        current,
-        request,
-        existing,
-        next_step_index,
-        waited_ticks,
-        max_wait_before_replan,
-        policy,
-    )?;
+    let status =
+        validate_path(grid, current, request, existing, next_step_index, waited_ticks, max_wait_before_replan, policy)?;
     if matches!(status, PlanStatus::NeedsReplan(_)) {
         let mut replan_request = request.clone();
         replan_request.start = current;
@@ -541,8 +533,8 @@ mod tests {
         let grid = NavGrid::open(GridSize::new(4, 3).unwrap());
         let mut scratch = PathScratch::new();
 
-        let req_4_rm = PathRequest::single(Cell::new(1, 1), GoalRegion::cell(Cell::new(0, 2)))
-            .with_tie_break(TieBreak::RowMajor);
+        let req_4_rm =
+            PathRequest::single(Cell::new(1, 1), GoalRegion::cell(Cell::new(0, 2))).with_tie_break(TieBreak::RowMajor);
         let req_4_cw = req_4_rm.clone().with_tie_break(TieBreak::CardinalClockwise);
         let PathOutcome::Found(p4_rm) = find_path(&grid, &req_4_rm, &mut scratch).unwrap() else {
             panic!("expected 4-way RowMajor path");
@@ -626,8 +618,7 @@ mod tests {
             PathOutcome::Unreachable { reason: PathFailure::BudgetExceeded { expanded: 8 }, epoch: grid.epoch() }
         );
 
-        let PathOutcome::Found(found) =
-            find_path(&grid, &base_req.with_max_expansions(Some(9)), &mut scratch).unwrap()
+        let PathOutcome::Found(found) = find_path(&grid, &base_req.with_max_expansions(Some(9)), &mut scratch).unwrap()
         else {
             panic!("expected path within exact expansion budget");
         };
@@ -685,8 +676,8 @@ mod tests {
         );
 
         let reach_goal = GoalRegion::manhattan(building, 1);
-        let multi = PathRequest::multi(Cell::new(0, 0), vec![GoalRegion::cell(Cell::new(4, 3)), reach_goal])
-            .with_agent(agent);
+        let multi =
+            PathRequest::multi(Cell::new(0, 0), vec![GoalRegion::cell(Cell::new(4, 3)), reach_goal]).with_agent(agent);
         let PathOutcome::Found(path) = find_path(&grid, &multi, &mut scratch).unwrap() else {
             panic!("expected multi-goal path for 2x2 agent");
         };
@@ -893,8 +884,8 @@ mod tests {
         );
         assert!(matches!(find_path(&grid, &oob_goal, &mut scratch), Err(NavError::FootprintOutOfBounds { .. })));
 
-        let zero_budget = PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(3, 3)))
-            .with_max_expansions(Some(0));
+        let zero_budget =
+            PathRequest::single(Cell::new(0, 0), GoalRegion::cell(Cell::new(3, 3))).with_max_expansions(Some(0));
         assert_eq!(find_path(&grid, &zero_budget, &mut scratch), Err(NavError::ZeroExpansionBudget));
         assert_eq!(
             validate_path(&grid, Cell::new(0, 0), &zero_budget, None, 0, 0, None, any),
