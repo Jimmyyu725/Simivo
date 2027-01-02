@@ -2938,6 +2938,7 @@ dependencies = [
  "simivo-battle",
  "simivo-city",
  "simivo-core",
+ "simivo-media",
  "simivo-navigation",
  "simivo-physics",
  "simivo-sandbox",
